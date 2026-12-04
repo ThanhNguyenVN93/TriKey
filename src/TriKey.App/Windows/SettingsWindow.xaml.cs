@@ -257,6 +257,17 @@ public partial class SettingsWindow : Window
         _ime.SaveConfig();
     }
 
+    public void OpenMacrosTab()
+    {
+        if (!_ime.Config.SettingsExpanded)
+        {
+            _ime.Config.SettingsExpanded = true;
+            ApplyExpanded();
+            _ime.SaveConfig();
+        }
+        Tabs.SelectedItem = MacroTab;
+    }
+
     private void OnEditMacros(object sender, RoutedEventArgs e) => Tabs.SelectedItem = MacroTab;
 
     private void RefreshRules() => RuleList.ItemsSource =

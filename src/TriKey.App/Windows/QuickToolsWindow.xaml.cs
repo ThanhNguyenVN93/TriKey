@@ -14,6 +14,8 @@ using TriKey.Core;
 
 namespace TriKey.App.Windows;
 
+public enum QuickToolsTab { Emoji, Kaomoji, Symbols, Converter, Ai, Handwriting, Guide }
+
 public partial class QuickToolsWindow : Window
 {
     private enum AiProvider { Anthropic, OpenAI, Gemini }
@@ -99,9 +101,23 @@ public partial class QuickToolsWindow : Window
         EmojiTab.Header = ime.T("tools.emoji");
         KaomojiTab.Header = ime.T("tools.kaomoji");
         SymbolTab.Header = ime.T("tools.symbols");
+        ConverterTab.Header = ime.T("tools.converter");
+        GuideTab.Header = ime.T("tools.guide");
         Fill(EmojiPanel, QuickToolsData.Emojis, english);
         Fill(KaomojiPanel, QuickToolsData.Kaomojis, english);
         Fill(SymbolPanel, QuickToolsData.SpecialCharacters, english);
+
+        ConverterHintText.Text = ime.T("tools.conv.hint");
+        ConvPasteButton.Content = ime.T("tools.conv.paste");
+        ConvCopyButton.Content = ime.T("tools.conv.copy");
+        ConvInsertButton.Content = ime.T("tools.conv.insert");
+        ConvStripButton.Content = ime.T("tools.conv.strip");
+        ConvUpperButton.Content = ime.T("tools.conv.upper");
+        ConvLowerButton.Content = ime.T("tools.conv.lower");
+        ConvTitleButton.Content = ime.T("tools.conv.title");
+        ConvS2TButton.Content = ime.T("tools.conv.s2t");
+        ConvT2SButton.Content = ime.T("tools.conv.t2s");
+        GuideText.Text = BuildGuideText();
 
         ProviderBox.SelectionChanged += (_, _) => OnProviderChanged();
         ProviderBox.ItemsSource = Compat.GetEnumValues<AiProvider>();
@@ -148,6 +164,167 @@ public partial class QuickToolsWindow : Window
             panel.Children.Add(wrap);
         }
     }
+
+    public void SelectTab(QuickToolsTab tab)
+    {
+        SearchBox.Clear();
+        ToolTabs.SelectedItem = tab switch
+        {
+            QuickToolsTab.Kaomoji => KaomojiTab,
+            QuickToolsTab.Symbols => SymbolTab,
+            QuickToolsTab.Converter => ConverterTab,
+            QuickToolsTab.Ai => AiTab,
+            QuickToolsTab.Handwriting => HandwritingTab,
+            QuickToolsTab.Guide => GuideTab,
+            _ => EmojiTab,
+        };
+    }
+
+    private string BuildGuideText()
+    {
+        var switchKey = _ime.Config.Hotkey;
+        var quickKey = _ime.Config.QuickToolsHotkey == "Off" ? "—" : _ime.Config.QuickToolsHotkey;
+        if (_ime.Config.Language == "en")
+        {
+            return $"""
+                • Switch EN / VI / ZH: {switchKey} (or click Floating Bar / Tray)
+                • Quick Tools (Emoji, Kaomoji, Symbols, Converter, AI, Handwriting): {quickKey}
+                • Quick Search: type keywords in Search box and press Enter to insert the top match; click 📌 to keep the window open.
+
+                [Vietnamese]
+                • Telex: s(á) f(à) r(ả) x(ã) j(ạ) z(clear) | aa(â) aw(ă) ee(ê) oo(ô) ow(ơ) uw(ư) dd(đ)
+                • VNI: 1(á) 2(à) 3(ả) 4(ã) 5(ạ) 0(clear) | 6(^) 7(ơ/ư) 8(ă) 9(đ)
+                • Tray right-click: quickly toggle Spell Check, Macros, Input Method, Charset, or open Macros directly.
+
+                [Chinese Pinyin]
+                • Space/1..9: commit | ↓/↑: expand/collapse 9x5 grid | - / =: page
+                • Use ' to split syllables (e.g. xi'an). Right-click tray or Settings for Traditional/Simplified & rime-ice.
+
+                [Clipboard Converter]
+                • Leave the box empty and click any convert button to convert your current Clipboard in-place, or paste text to preview first.
+                """;
+        }
+        return $"""
+            • Chuyển EN / VI / ZH: {switchKey} (hoặc bấm trên thanh nổi / khay hệ thống)
+            • Mở Công cụ nhanh (Emoji, Kaomoji, Ký tự, Chuyển mã, AI, Viết tay): {quickKey}
+            • Tìm nhanh: gõ từ khóa vào ô Tìm kiếm rồi bấm Enter để chèn kết quả đầu tiên; bấm 📌 để giữ cửa sổ mở.
+
+            [Tiếng Việt]
+            • Telex: s(sắc) f(huyền) r(hỏi) x(ngã) j(nặng) z(xóa dấu) | aa(â) aw(ă) ee(ê) oo(ô) ow(ơ) uw(ư) dd(đ)
+            • VNI: 1(sắc) 2(huyền) 3(hỏi) 4(ngã) 5(nặng) 0(xóa dấu) | 6(^) 7(ơ/ư) 8(ă) 9(đ)
+            • Chuột phải icon khay: bật/tắt nhanh Chính tả, Gõ tắt, Kiểu gõ, Bảng mã hoặc mở thẳng Soạn gõ tắt.
+
+            [Tiếng Trung Pinyin]
+            • Space/1..9: chọn từ | ↓/↑: mở rộng/thu gọn lưới 9×5 | - / =: lật trang
+            • Dùng dấu ' để tách âm tiết (vd: xi'an). Chuột phải khay hoặc mở Cài đặt để đổi Phồn thể / tải từ điển rime-ice.
+
+            [Chuyển mã Clipboard]
+            • Để trống ô rồi bấm nút chuyển đổi để xử lý trực tiếp văn bản đang copy trong Clipboard và tự chép lại, hoặc dán vào ô để xem trước.
+            """;
+    }
+
+    private void ApplyConversion(Func<string, string> convert)
+    {
+        var input = ConverterBox.Text;
+        var fromClipboard = string.IsNullOrEmpty(input);
+        if (fromClipboard)
+        {
+            try
+            {
+                if (Clipboard.ContainsText()) input = Clipboard.GetText();
+            }
+            catch (Exception ex) when (ex is System.Runtime.InteropServices.ExternalException or UnauthorizedAccessException)
+            {
+                ConverterStatusText.Text = ex.Message;
+                return;
+            }
+        }
+        if (string.IsNullOrEmpty(input))
+        {
+            ConverterStatusText.Text = _ime.T("tools.conv.empty");
+            return;
+        }
+        if (input.Length > TextConverter.MaxConvertChars)
+        {
+            ConverterStatusText.Text = _ime.T("tools.conv.toolong");
+            return;
+        }
+        var output = convert(input);
+        ConverterBox.Text = output;
+        if (!fromClipboard)
+        {
+            ConverterStatusText.Text = _ime.T("tools.conv.done");
+            return;
+        }
+        try
+        {
+            Clipboard.SetText(output);
+            ConverterStatusText.Text = _ime.T("tools.conv.copied");
+        }
+        catch (Exception ex) when (ex is System.Runtime.InteropServices.ExternalException or UnauthorizedAccessException)
+        {
+            ConverterStatusText.Text = ex.Message;
+        }
+    }
+
+    private void OnConvPaste(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            if (Clipboard.ContainsText())
+            {
+                ConverterBox.Text = Clipboard.GetText();
+                ConverterStatusText.Text = "";
+            }
+            else
+            {
+                ConverterStatusText.Text = _ime.T("tools.conv.empty");
+            }
+        }
+        catch (Exception ex) when (ex is System.Runtime.InteropServices.ExternalException or UnauthorizedAccessException)
+        {
+            ConverterStatusText.Text = ex.Message;
+        }
+    }
+
+    private void OnConvCopy(object sender, RoutedEventArgs e)
+    {
+        if (string.IsNullOrEmpty(ConverterBox.Text))
+        {
+            ConverterStatusText.Text = _ime.T("tools.conv.empty");
+            return;
+        }
+        try
+        {
+            Clipboard.SetText(ConverterBox.Text);
+            ConverterStatusText.Text = _ime.T("tools.conv.copied");
+        }
+        catch (Exception ex) when (ex is System.Runtime.InteropServices.ExternalException or UnauthorizedAccessException)
+        {
+            ConverterStatusText.Text = ex.Message;
+        }
+    }
+
+    private void OnConvInsert(object sender, RoutedEventArgs e)
+    {
+        if (string.IsNullOrEmpty(ConverterBox.Text))
+        {
+            ConverterStatusText.Text = _ime.T("tools.conv.empty");
+            return;
+        }
+        _ = InsertAsync(ConverterBox.Text, remember: false, autoClose: false);
+    }
+
+    private void OnConvTcvnToUni(object sender, RoutedEventArgs e) => ApplyConversion(TextConverter.TcvnToUnicode);
+    private void OnConvUniToTcvn(object sender, RoutedEventArgs e) => ApplyConversion(TextConverter.UnicodeToTcvn);
+    private void OnConvVniToUni(object sender, RoutedEventArgs e) => ApplyConversion(TextConverter.VniToUnicode);
+    private void OnConvUniToVni(object sender, RoutedEventArgs e) => ApplyConversion(TextConverter.UnicodeToVni);
+    private void OnConvStrip(object sender, RoutedEventArgs e) => ApplyConversion(TextConverter.StripVietnameseAccents);
+    private void OnConvUpper(object sender, RoutedEventArgs e) => ApplyConversion(TextConverter.ToUpperCase);
+    private void OnConvLower(object sender, RoutedEventArgs e) => ApplyConversion(TextConverter.ToLowerCase);
+    private void OnConvTitle(object sender, RoutedEventArgs e) => ApplyConversion(TextConverter.ToTitleCase);
+    private void OnConvS2T(object sender, RoutedEventArgs e) => ApplyConversion(TextConverter.ToTraditionalChinese);
+    private void OnConvT2S(object sender, RoutedEventArgs e) => ApplyConversion(TextConverter.ToSimplifiedChinese);
 
     private Button InsertableButton(string text, bool autoClose = true)
     {

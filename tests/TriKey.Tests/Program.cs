@@ -383,6 +383,22 @@ string SimulateTyping(IEngine engine, string keys)
     Assert(QuickToolsData.Search("can").FirstOrDefault() == "√" && QuickToolsData.Search("do").FirstOrDefault() == "°",
         "QuickToolsData.Search_ExactBeforePrefix");
     Assert(QuickToolsData.Search("   ").Count == 0, "QuickToolsData.Search_Empty");
+
+    const string viSample = "Tiếng Việt Đẹp 123";
+    var tcvnSample = TextConverter.UnicodeToTcvn(viSample);
+    var vniSample = TextConverter.UnicodeToVni(viSample);
+    Assert(TextConverter.TcvnToUnicode(tcvnSample) == "Tiếng Việt Đẹp 123", "TextConverter.TcvnRoundTrip");
+    Assert(TextConverter.VniToUnicode(vniSample) == "Tiếng Việt Đẹp 123", "TextConverter.VniRoundTrip");
+    Assert(TextConverter.StripVietnameseAccents(viSample) == "Tieng Viet Dep 123", "TextConverter.StripAccents");
+    Assert(TextConverter.ToUpperCase("tiếng việt đ") == "TIẾNG VIỆT Đ"
+           && TextConverter.ToLowerCase("TIẾNG VIỆT Đ") == "tiếng việt đ"
+           && TextConverter.ToTitleCase("tiếng việt đẹp don't") == "Tiếng Việt Đẹp Don't"
+           && TextConverter.StripVietnameseAccents("abc\uD800def") == "abc\uFFFDdef"
+           && TextConverter.UnicodeToTcvn("tiếng".Normalize(NormalizationForm.FormD)) == TextConverter.UnicodeToTcvn("tiếng"),
+        "TextConverter.LetterCaseAndMalformedSafe");
+    Assert(TextConverter.ToTraditionalChinese("人工智能电脑") == "人工智慧電腦"
+           && TextConverter.ToSimplifiedChinese("人工智慧電腦") == "人工智能电脑",
+        "TextConverter.ChineseS2TAndT2S");
 }
 
 // 6. UpdateService (ParseVersion, IsNewer, ParseRelease, VerifySha256, ExtractExe, ApplyStagedUpdate)
