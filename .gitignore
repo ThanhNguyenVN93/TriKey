@@ -1,0 +1,13 @@
+bin/
+obj/
+out/
+dist/
+build/
+third_party/
+*.user
+*.suo
+.vs/
+.vscode/
+trikey_config.ini
+*.log
+.claude-task.md

@@ -1,0 +1,276 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TriKey — 3-in-1 IME (VI / ZH / EN)</title>
+  <style>
+    :root {
+      --bg-app: #121316;
+      --bg-surface: #1e2025;
+      --bg-surface-hover: #282b32;
+      --bg-elevated: #252830;
+      --border: #333742;
+      --text-primary: #f1f3f5;
+      --text-secondary: #9aa0a6;
+      --accent: #ff5722;
+      --blue: #4dabf7;
+      --radius: 10px;
+      --shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: "Segoe UI", sans-serif; }
+
+    body {
+      background: var(--bg-app);
+      color: var(--text-primary);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 28px 20px;
+      gap: 22px;
+    }
+
+    /* Setup Wizard Bar */
+    .wizard-bar {
+      width: 440px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 8px 12px;
+      box-shadow: var(--shadow);
+    }
+    .wizard-left { display: flex; align-items: center; gap: 12px; }
+    .app-icon {
+      width: 34px; height: 34px; border-radius: 8px;
+      background: linear-gradient(135deg, #ff6b35, #ff3d00);
+      display: grid; place-items: center; font-weight: 800; font-size: 18px; color: #fff;
+    }
+    .wizard-title { font-size: 14px; font-weight: 600; }
+    .wizard-sub { font-size: 11px; color: var(--text-secondary); }
+    .btn {
+      background: var(--bg-elevated); color: var(--text-primary);
+      border: 1px solid var(--border); padding: 7px 14px; border-radius: 7px;
+      font-size: 13px; cursor: pointer;
+    }
+    .btn:hover { background: var(--bg-surface-hover); border-color: var(--blue); }
+    .btn-accent { background: var(--accent); border-color: var(--accent); color: #fff; }
+
+    /* Floating Status Bar */
+    .floating-bar {
+      display: flex; align-items: center; gap: 4px;
+      background: var(--bg-surface); border: 1px solid var(--border);
+      padding: 5px 10px; border-radius: 999px; box-shadow: var(--shadow);
+    }
+    .mode-btn {
+      border: none; background: transparent; color: var(--text-secondary);
+      padding: 5px 12px; border-radius: 999px; font-size: 12px; font-weight: 600; cursor: pointer;
+    }
+    .mode-btn.active { background: var(--accent); color: #fff; }
+    .divider { width: 1px; height: 16px; background: var(--border); margin: 0 4px; }
+
+    /* Candidate Window */
+    .editor-box {
+      width: 100%; max-width: 720px; background: var(--bg-surface);
+      border: 1px solid var(--border); border-radius: 12px; padding: 16px; box-shadow: var(--shadow);
+    }
+    .input-area {
+      width: 100%; background: #141519; border: 1px solid var(--border);
+      border-radius: 8px; padding: 10px 14px; color: var(--text-primary); font-size: 15px; outline: none;
+    }
+    .candidate-window {
+      margin-top: 10px; background: var(--bg-elevated); border: 1px solid var(--border);
+      border-radius: 10px; padding: 10px 14px; user-select: none;
+    }
+    .cand-header {
+      display: flex; justify-content: space-between; align-items: center;
+      border-bottom: 1px solid var(--border); padding-bottom: 6px; margin-bottom: 8px;
+    }
+    .pinyin-buffer { font-size: 15px; font-weight: 600; color: var(--blue); }
+    .cand-grid { display: grid; grid-template-columns: repeat(9, minmax(0, 1fr)); gap: 6px 4px; }
+    .cand-grid.collapsed .cand-item:nth-child(n+10) { display: none; }
+    .cand-item {
+      padding: 5px 6px; border-radius: 6px; font-size: 14px; cursor: pointer;
+      display: flex; align-items: center; gap: 4px; white-space: nowrap; overflow: hidden;
+    }
+    .cand-item:hover { background: var(--bg-surface-hover); }
+    .cand-item.first .cand-word { color: var(--accent); font-weight: 600; }
+    .cand-num { font-size: 11px; color: var(--text-secondary); }
+    .cand-word { color: var(--blue); }
+
+    /* Full 3-Tab Settings Window */
+    .settings-window {
+      width: 100%; max-width: 720px; background: var(--bg-surface);
+      border: 1px solid var(--border); border-radius: 12px; overflow: hidden;
+      display: flex; min-height: 340px; box-shadow: var(--shadow);
+    }
+    .sidebar {
+      width: 190px; background: #181a1f; border-right: 1px solid var(--border);
+      padding: 14px 10px; display: flex; flex-direction: column; gap: 6px;
+    }
+    .tab-btn {
+      text-align: left; background: transparent; border: none; color: var(--text-secondary);
+      padding: 10px 12px; border-radius: 8px; font-size: 13px; cursor: pointer;
+    }
+    .tab-btn.active { background: var(--bg-elevated); color: var(--text-primary); border-left: 3px solid var(--accent); }
+    .settings-content { flex: 1; padding: 18px 20px; }
+    .tab-panel { display: none; flex-direction: column; gap: 14px; }
+    .tab-panel.active { display: flex; }
+    .card {
+      background: var(--bg-elevated); border: 1px solid var(--border);
+      border-radius: 8px; padding: 12px 14px; display: flex; flex-direction: column; gap: 10px;
+    }
+    .row { display: flex; justify-content: space-between; align-items: center; font-size: 13px; }
+    select {
+      background: var(--bg-surface); color: var(--text-primary);
+      border: 1px solid var(--border); padding: 5px 10px; border-radius: 6px;
+    }
+    input[type="checkbox"] { accent-color: var(--accent); width: 16px; height: 16px; cursor: pointer; }
+
+    /* Context Menu */
+    .context-menu {
+      position: fixed; background: #2b2f3a; border: 1px solid #444957;
+      border-radius: 8px; padding: 5px; min-width: 170px; display: none; z-index: 100;
+    }
+    .context-item { padding: 7px 12px; font-size: 13px; border-radius: 5px; cursor: pointer; }
+    .context-item:hover { background: var(--accent); color: #fff; }
+  </style>
+</head>
+<body>
+
+  <!-- 1. Setup Wizard Bar -->
+  <div class="wizard-bar">
+    <div class="wizard-left">
+      <div class="app-icon">T</div>
+      <div>
+        <div class="wizard-title">TriKey Setup Wizard</div>
+        <div class="wizard-sub">3-in-1: Tiếng Việt • Tiếng Trung • Tiếng Anh</div>
+      </div>
+    </div>
+    <button class="btn" onclick="alert('Preview: Giao diện Dark Mode WinUI 3 đã sẵn sàng!')">Preview</button>
+  </div>
+
+  <!-- 2. Floating Status Bar -->
+  <div class="floating-bar">
+    <button class="mode-btn" data-mode="EN" onclick="setMode('EN')">EN</button>
+    <button class="mode-btn" data-mode="VI" onclick="setMode('VI')">VI</button>
+    <button class="mode-btn active" data-mode="ZH" onclick="setMode('ZH')">ZH (拼)</button>
+    <div class="divider"></div>
+    <span style="font-size:11px;color:var(--text-secondary);padding:0 6px;">Ctrl + Space</span>
+  </div>
+
+  <!-- 3. Candidate Window (Sogou 9x5) -->
+  <div class="editor-box">
+    <input id="textInput" class="input-area" type="text" value="ds" />
+    <div id="candidateWindow" class="candidate-window">
+      <div class="cand-header">
+        <span class="pinyin-buffer">ds</span>
+        <button class="btn" style="padding:3px 10px;font-size:12px;" id="toggleGridBtn" onclick="toggleGrid()">▼ Mở rộng (9x5)</button>
+      </div>
+      <div id="candGrid" class="cand-grid collapsed"></div>
+    </div>
+  </div>
+
+  <!-- 4. Full 3-Tab Settings Window -->
+  <div class="settings-window">
+    <div class="sidebar">
+      <button class="tab-btn" onclick="openTab('general', this)">⚙️ Chung (General)</button>
+      <button class="tab-btn active" onclick="openTab('vi', this)">🇻🇳 Tiếng Việt (OpenKey)</button>
+      <button class="tab-btn" onclick="openTab('zh', this)">🇨🇳 Tiếng Trung (Rime)</button>
+    </div>
+    <div class="settings-content">
+      <div id="tab-general" class="tab-panel">
+        <div class="card">
+          <div class="row"><span>Phím tắt chuyển ngôn ngữ</span><select><option>Ctrl + Space</option><option>Ctrl + Shift</option><option>Alt + Z</option></select></div>
+          <div class="row"><span>Khởi động cùng Windows</span><input type="checkbox" checked /></div>
+          <div class="row"><span>Tự đổi Mode theo ứng dụng (App-Aware)</span><input type="checkbox" checked /></div>
+        </div>
+      </div>
+
+      <div id="tab-vi" class="tab-panel active">
+        <div class="card">
+          <div class="row"><span>Kiểu gõ</span><select><option>Telex</option><option>VNI</option><option>VIQR</option></select></div>
+          <div class="row"><span>Bảng mã</span><select><option>Unicode</option><option>TCVN3 (ABC)</option><option>VNI Windows</option></select></div>
+        </div>
+        <div class="card">
+          <div class="row"><span>Đặt dấu tự do &amp; Kiểm tra chính tả</span><input type="checkbox" checked /></div>
+          <div class="row"><span>Tự khôi phục phím với từ sai</span><input type="checkbox" checked /></div>
+          <div class="row"><span>Cho phép 'f j w z' làm phụ âm</span><input type="checkbox" /></div>
+          <div class="row"><span>Gõ nhanh (cc=ch, gg=gi, kk=kh...)</span><input type="checkbox" /></div>
+          <div class="row"><span>Cho phép gõ tắt (Macro)</span><input type="checkbox" checked /></div>
+        </div>
+      </div>
+
+      <div id="tab-zh" class="tab-panel">
+        <div class="card">
+          <div class="row"><span>Bộ từ điển</span><select><option>rime-ice (雾凇拼音)</option></select></div>
+          <div class="row"><span>Chữ viết</span><select><option>Giản thể (简体)</option><option>Phồn thể (繁體)</option></select></div>
+          <div class="row"><span>Dấu câu thông minh (1.5 không thành 1。5)</span><input type="checkbox" checked /></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Context Menu -->
+  <div id="contextMenu" class="context-menu">
+    <div class="context-item" onclick="pinCandidate()">📌 Ghim lên đầu (固定首位)</div>
+    <div class="context-item" onclick="deleteCandidate()">🗑️ Xóa từ này (删除该词)</div>
+  </div>
+
+  <script>
+    let currentMode = "ZH", isExpanded = false, selectedIndex = null;
+    let candidates = [
+      "都是","但是","多少","当时","打算","到时","倒是","电视","第三",
+      "都说","读书","大事","大厦","电商","单身","大师","打死","地上",
+      "到手","丢失","党史","导师","动手","大叔","大神","定时","对手",
+      "倒数","大赛","都市","多数","对上","的事","大声","代收","的是",
+      "懂事","打上","大三","嘚瑟","多说","登上","低俗","毒蛇","大树"
+    ];
+
+    function renderCandidates() {
+      const grid = document.getElementById("candGrid");
+      grid.innerHTML = "";
+      candidates.forEach((w, i) => {
+        const el = document.createElement("div");
+        el.className = "cand-item" + (i === 0 ? " first" : "");
+        el.innerHTML = `<span class="cand-num">${i < 9 ? i + 1 : ""}</span><span class="cand-word">${w}</span>`;
+        el.onclick = () => document.getElementById("textInput").value = w;
+        el.oncontextmenu = (e) => {
+          e.preventDefault(); selectedIndex = i;
+          const m = document.getElementById("contextMenu");
+          m.style.display = "block"; m.style.left = e.clientX + "px"; m.style.top = e.clientY + "px";
+        };
+        grid.appendChild(el);
+      });
+    }
+    function toggleGrid() {
+      isExpanded = !isExpanded;
+      document.getElementById("candGrid").classList.toggle("collapsed", !isExpanded);
+      document.getElementById("toggleGridBtn").textContent = isExpanded ? "▲ Thu gọn" : "▼ Mở rộng (9x5)";
+    }
+    function setMode(m) {
+      currentMode = m;
+      document.querySelectorAll(".mode-btn").forEach(b => b.classList.toggle("active", b.dataset.mode === m));
+      document.getElementById("candidateWindow").style.display = m === "ZH" ? "block" : "none";
+    }
+    function openTab(id, btn) {
+      document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
+      document.querySelectorAll(".tab-panel").forEach(p => p.classList.remove("active"));
+      btn.classList.add("active");
+      document.getElementById("tab-" + id).classList.add("active");
+    }
+    function pinCandidate() {
+      if (selectedIndex > 0) { const [w] = candidates.splice(selectedIndex, 1); candidates.unshift(w); renderCandidates(); }
+    }
+    function deleteCandidate() {
+      if (selectedIndex !== null) { candidates.splice(selectedIndex, 1); renderCandidates(); }
+    }
+    document.addEventListener("click", () => document.getElementById("contextMenu").style.display = "none");
+    renderCandidates();
+  </script>
+</body>
+</html>
