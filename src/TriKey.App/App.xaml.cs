@@ -47,6 +47,7 @@ public partial class App : Application
             CreateTray();
             _ime.ModeChanged += OnModeChanged;
             _ime.ConfigChanged += OnConfigChanged;
+            _ime.QuickToolsRequested += ToggleQuickTools;
             _bar.Show();
             _ime.Start();
             if (_ime.Config.ShowSettingsOnStartup) ShowSettings();
@@ -130,7 +131,9 @@ public partial class App : Application
         foreach (var mode in Enum.GetValues<InputMode>())
             menu.Items.Add(mode.ToString(), null, (_, _) => _ime!.Router.SetMode(mode)).Tag = mode;
         menu.Items.Add(new Forms.ToolStripSeparator());
-        menu.Items.Add(_ime!.T("menu.quicktools"), null, (_, _) => ShowQuickTools());
+        var hotkey = _ime!.Config.QuickToolsHotkey;
+        var quickTools = hotkey == "Off" ? _ime.T("menu.quicktools") : $"{_ime.T("menu.quicktools")} ({hotkey})";
+        menu.Items.Add(quickTools, null, (_, _) => ShowQuickTools());
         menu.Items.Add(_ime.T("menu.settings"), null, (_, _) => ShowSettings());
         menu.Items.Add(_ime.T("wizard.title"), null, (_, _) => ShowWizard());
         menu.Items.Add(_ime.T("update.check"), null, (_, _) => { ShowSettings(); _settings?.CheckUpdatesFromTray(); });
@@ -189,6 +192,12 @@ public partial class App : Application
         }
         if (_settings.WindowState == WindowState.Minimized) _settings.WindowState = WindowState.Normal;
         _settings.Activate();
+    }
+
+    private void ToggleQuickTools()
+    {
+        if (_quickTools is null) ShowQuickTools();
+        else _quickTools.Close();
     }
 
     private void ShowQuickTools()

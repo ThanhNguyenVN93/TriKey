@@ -35,6 +35,12 @@ public sealed class ConfigManager
                 if (!string.IsNullOrEmpty(key) && value is not null) macros[key] = value;
             config.Macros = macros;
             config.Hotkey ??= "Ctrl+Space";
+            config.QuickToolsHotkey ??= "Ctrl+.";
+            config.RecentQuickItems = (config.RecentQuickItems ?? [])
+                .Where(x => !string.IsNullOrEmpty(x))
+                .Distinct(StringComparer.Ordinal)
+                .Take(16)
+                .ToList();
             config.Language ??= "vi";
             config.Vi ??= new ViSettings();
             config.Zh ??= new ZhSettings();

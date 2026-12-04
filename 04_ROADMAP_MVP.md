@@ -5,7 +5,7 @@
 - [x] Hoàn thiện **VietnameseEngine** (chuẩn OpenKey: Telex / VNI / VIQR, Unicode / TCVN3 / VNI Windows, bỏ dấu tự do, kiểu dấu mới/cũ, kiểm tra chính tả, tự khôi phục từ sai, `f j w z`, gõ nhanh, Macro).
 - [x] Hoàn thiện **ChineseEngine** (tương thích `librime` + `rime-ice`, nhúng từ điển lõi + nạp `.dict.yaml` ngoài, gõ tắt phụ âm đầu, ghép câu DP, Giản/Phồn thể, dấu câu thông minh, `userdb.json`).
 - [x] Xây dựng **ModeRouter** chuyển đổi mượt mà `EN ➔ VI ➔ ZH` bằng phím tắt (`Ctrl + Space` / `Ctrl + Shift` / `Alt + Z`).
-- [x] Bộ kiểm thử tự động `TriKey.Tests` (82 test cases đạt 100%).
+- [x] Bộ kiểm thử tự động `TriKey.Tests` (86 test cases đạt 100%).
 
 ## Giai đoạn 2: UI Hiện Đại & Candidate Grid (MVP 2)
 - [x] Xây dựng **Floating Status Bar** (`WS_EX_NOACTIVATE`, Dark/Light Mode, kéo thả, lưu vị trí, chế độ Tối giản/Đầy đủ) báo hiệu trạng thái `EN / VI / ZH` và dấu câu `，。` / `,.`.

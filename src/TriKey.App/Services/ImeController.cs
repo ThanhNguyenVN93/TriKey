@@ -78,6 +78,19 @@ public sealed class ImeController : IDisposable
     /// <summary>Null hides the candidate window.</summary>
     public event Action<EngineResult?>? CandidatesChanged;
     public event Action? CaretUpdated;
+    public event Action? QuickToolsRequested;
+
+    public bool SuspendComposition { get; set; }
+
+    public void AddRecentQuickItem(string item)
+    {
+        if (string.IsNullOrEmpty(item)) return;
+        var recent = Config.RecentQuickItems;
+        recent.Remove(item);
+        recent.Insert(0, item);
+        if (recent.Count > 16) recent.RemoveRange(16, recent.Count - 16);
+        SaveConfig();
+    }
 
     public string T(string key) => TriKey.Core.Localization.Get(key, Config.Language);
 
@@ -449,25 +462,37 @@ public sealed class ImeController : IDisposable
             list.Add(Key(vk, scan, flags | up));
     }
 
+    public void RestoreLastWindowFocus()
+    {
+        var target = LastExternalWindow;
+        if (target == IntPtr.Zero || GetForegroundWindow() == target) return;
+        if (IsIconic(target)) ShowWindow(target, 9);
+        SetForegroundWindow(target);
+    }
+
     /// <summary>Inserts text into the application the user was last working in.</summary>
-    public async void InsertIntoLastWindow(string text)
+    public async Task<bool> InsertIntoLastWindowAsync(string text)
     {
         try
         {
             ResetEngines();
-            if (LastExternalWindow == IntPtr.Zero) return;
-            if (GetForegroundWindow() != LastExternalWindow)
+            var target = LastExternalWindow;   // the timer may change it while we wait
+            if (target == IntPtr.Zero) return false;
+            if (GetForegroundWindow() != target)
             {
-                SetForegroundWindow(LastExternalWindow);
+                if (IsIconic(target)) ShowWindow(target, 9);   // SW_RESTORE
+                SetForegroundWindow(target);
                 await Task.Delay(60);
                 // Never type into a window other than the intended one.
-                if (_disposed || GetForegroundWindow() != LastExternalWindow) return;
+                if (_disposed || GetForegroundWindow() != target) return false;
             }
             SendText(text);
+            return true;
         }
         catch (Exception ex)
         {
             Debug.WriteLine(ex);
+            return false;
         }
     }
 
@@ -548,7 +573,32 @@ public sealed class ImeController : IDisposable
             return true;
         }
 
-        if (IsModifier(vk)) return false;
+        if (!win && !shift && Config.QuickToolsHotkey switch
+            {
+                "Ctrl+." => vk == 0xBE && ctrl && !alt,
+                "Ctrl+Alt+E" => vk == 0x45 && ctrl && alt && !Down(0xA5),   // ignore AltGr+E
+                "Alt+E" => vk == 0x45 && alt && !ctrl,
+                _ => false,
+            })
+        {
+            if (_hotkeyHeldVk != vk)   // ignore auto-repeat
+            {
+                _hotkeyHeldVk = vk;
+                // Remember the target now; the polling timer may not have seen it yet.
+                var foreground = GetForegroundWindow();
+                GetWindowThreadProcessId(foreground, out var pid);
+                if (foreground != IntPtr.Zero && pid != Environment.ProcessId) LastExternalWindow = foreground;
+                _dispatcher.BeginInvoke(() =>
+                {
+                    if (_disposed) return;
+                    ResetEngines();
+                    QuickToolsRequested?.Invoke();
+                });
+            }
+            return true;
+        }
+
+        if (IsModifier(vk) || SuspendComposition) return false;
 
         var window = GetForegroundWindow();
         var clicked = (GetAsyncKeyState(0x01) & 1) != 0;

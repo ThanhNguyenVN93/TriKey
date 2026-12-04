@@ -6,6 +6,7 @@ using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Ink;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using TriKey.App.Services;
@@ -49,13 +50,39 @@ public partial class QuickToolsWindow : Window
     private bool _hasTranslation;
     private int _strokeVersion;
 
+    private static readonly FontFamily EmojiFont = new("Segoe UI Emoji, Segoe UI Symbol, Segoe UI");
+    private static readonly HashSet<string> EmojiItems = [.. QuickToolsData.Emojis.SelectMany(c => c.Items)];
+    private bool _pinned;
+
     public QuickToolsWindow(ImeController ime)
     {
         _ime = ime;
+        // Read before this window takes the foreground.
+        var caret = ime.GetCaretScreenPoint();
         InitializeComponent();
+        SourceInitialized += (_, _) => PlaceNear(caret);
+        Loaded += (_, _) =>
+        {
+            Activate();
+            SearchBox.Focus();
+        };
+        KeyDown += (_, e) =>
+        {
+            if (e.Key != Key.Escape || ProviderBox.IsDropDownOpen || TargetBox.IsDropDownOpen) return;
+            e.Handled = true;
+            Close();
+            _ime.RestoreLastWindowFocus();
+        };
+        SearchBox.GotKeyboardFocus += (_, _) => _ime.SuspendComposition = true;
+        SearchBox.LostKeyboardFocus += (_, _) => _ime.SuspendComposition = false;
+        SearchLabel.Text = ime.T("tools.search");
+        RecentLabel.Text = ime.T("tools.recent");
+        PinToggle.ToolTip = ime.T("tools.keepopen");
+        RefreshRecent();
         Closed += (_, _) =>
         {
             _closed = true;
+            _ime.SuspendComposition = false;
             _cts.Cancel();
             if (_inFlight == 0) _cts.Dispose();
         };
@@ -112,11 +139,71 @@ public partial class QuickToolsWindow : Window
         }
     }
 
-    private Button InsertableButton(string text)
+    private Button InsertableButton(string text, bool autoClose = true)
     {
         var button = new Button { Content = text, FontSize = 18, MinWidth = 36, Padding = new Thickness(4) };
-        button.Click += (_, _) => _ime.InsertIntoLastWindow(text);
+        if (EmojiItems.Contains(text)) button.FontFamily = EmojiFont;
+        button.Click += (_, _) => _ = InsertAsync(text, remember: true, autoClose: autoClose);
         return button;
+    }
+
+    private async Task InsertAsync(string text, bool remember, bool autoClose)
+    {
+        if (_closed) return;
+        var ok = await _ime.InsertIntoLastWindowAsync(text);
+        if (_closed) return;
+        if (remember)
+        {
+            _ime.AddRecentQuickItem(text);
+            // Only fill an empty bar: reordering it while pinned would move buttons under the mouse.
+            if (RecentPanel.Children.Count == 0) RefreshRecent();
+        }
+        if (ok && autoClose && !_pinned) Close();
+    }
+
+    private void RefreshRecent()
+    {
+        RecentPanel.Children.Clear();
+        foreach (var item in _ime.Config.RecentQuickItems) RecentPanel.Children.Add(InsertableButton(item));
+        RecentBar.Visibility = RecentPanel.Children.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void OnTogglePin(object sender, RoutedEventArgs e)
+    {
+        _pinned = !_pinned;
+        if (_pinned) PinToggle.SetResourceReference(BackgroundProperty, "AccentBrush");
+        else PinToggle.ClearValue(BackgroundProperty);
+    }
+
+    private void OnSearchChanged(object sender, TextChangedEventArgs e)
+    {
+        var searching = SearchBox.Text.Trim().Length > 0;
+        SearchPanel.Children.Clear();
+        foreach (var item in QuickToolsData.Search(SearchBox.Text)) SearchPanel.Children.Add(InsertableButton(item));
+        SearchResults.Visibility = searching ? Visibility.Visible : Visibility.Collapsed;
+        ToolTabs.Visibility = searching ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private void OnSearchKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Enter) return;
+        e.Handled = true;
+        var matches = QuickToolsData.Search(SearchBox.Text);
+        if (matches.Count > 0) _ = InsertAsync(matches[0], remember: true, autoClose: true);
+    }
+
+    /// <summary>Places the window by the caret (physical pixels), inside that monitor's working area.</summary>
+    private void PlaceNear(Point caret)
+    {
+        if (PresentationSource.FromVisual(this)?.CompositionTarget is not { } target) return;
+        var fromDevice = target.TransformFromDevice;
+        var area = System.Windows.Forms.Screen.FromPoint(new System.Drawing.Point((int)caret.X, (int)caret.Y)).WorkingArea;
+        var topLeft = fromDevice.Transform(new Point(area.Left, area.Top));
+        var bottomRight = fromDevice.Transform(new Point(area.Right, area.Bottom));
+        var point = fromDevice.Transform(caret);
+        var y = point.Y + Height > bottomRight.Y ? point.Y - Height - 30 : point.Y;   // flip above the caret
+        Left = Math.Clamp(point.X, topLeft.X, Math.Max(topLeft.X, bottomRight.X - Width));
+        Top = Math.Clamp(y, topLeft.Y, Math.Max(topLeft.Y, bottomRight.Y - Height));
     }
 
     // ---- AI ----
@@ -268,7 +355,8 @@ public partial class QuickToolsWindow : Window
 
     private void OnInsert(object sender, RoutedEventArgs e)
     {
-        if (!_translating && _hasTranslation && OutputBox.Text.Length > 0) _ime.InsertIntoLastWindow(OutputBox.Text);
+        if (!_translating && _hasTranslation && OutputBox.Text.Length > 0)
+            _ = InsertAsync(OutputBox.Text, remember: false, autoClose: false);
     }
 
     // ---- handwriting ----
@@ -281,7 +369,7 @@ public partial class QuickToolsWindow : Window
         var count = HandwritingCanvas.Strokes.Count;
         if (count < 1 || count > ByStrokeCount.Length) return;
         foreach (var c in ByStrokeCount[count - 1])
-            HandwritingCandidates.Children.Add(InsertableButton(c.ToString()));
+            HandwritingCandidates.Children.Add(InsertableButton(c.ToString(), autoClose: false));
     }
 
     private void OnUndoStroke(object sender, RoutedEventArgs e)
@@ -343,7 +431,7 @@ public partial class QuickToolsWindow : Window
             HandwritingStatus.Text = "";
             HandwritingCandidates.Children.Clear();
             foreach (var candidate in output.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Take(5))
-                HandwritingCandidates.Children.Add(InsertableButton(candidate));
+                HandwritingCandidates.Children.Add(InsertableButton(candidate, autoClose: false));
         }
         catch (OperationCanceledException) when (_closed)
         {

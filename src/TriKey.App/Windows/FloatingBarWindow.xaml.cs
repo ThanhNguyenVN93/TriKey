@@ -60,7 +60,8 @@ public partial class FloatingBarWindow : Window
         PunctuationButton.ToolTip = _ime.T("bar.punctuation");
         PunctuationButton.Visibility = mode == TriKey.Core.InputMode.ZH && !compact ? Visibility.Visible : Visibility.Collapsed;
         ToolsButton.Visibility = SettingsButton.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
-        ToolsButton.ToolTip = _ime.T("menu.quicktools");
+        var hotkey = _ime.Config.QuickToolsHotkey;
+        ToolsButton.ToolTip = hotkey == "Off" ? _ime.T("menu.quicktools") : $"{_ime.T("menu.quicktools")} ({hotkey})";
         SettingsButton.ToolTip = _ime.T("menu.settings");
         CompactButton.Content = compact ? "»" : "«";
         CompactButton.ToolTip = _ime.T(compact ? "bar.full" : "bar.compact");

@@ -69,6 +69,8 @@
                                 <CheckBox x:Name="DarkCheck"/>
                                 <TextBlock x:Name="LanguageLabel" Margin="0,6,0,0"/>
                                 <ComboBox x:Name="LanguageBox" Margin="0,2,0,0"/>
+                                <TextBlock x:Name="QuickHotkeyLabel" Margin="0,6,0,0"/>
+                                <ComboBox x:Name="QuickHotkeyBox" Margin="0,2,0,0"/>
                             </StackPanel>
                         </GroupBox>
                     </StackPanel>

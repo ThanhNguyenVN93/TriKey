@@ -58,6 +58,8 @@ public sealed class ZhSettings
 public sealed class AppConfig
 {
     public string Hotkey { get; set; } = "Ctrl+Space";
+    public string QuickToolsHotkey { get; set; } = "Ctrl+.";
+    public List<string> RecentQuickItems { get; set; } = [];
     public bool StartWithWindows { get; set; }
     public bool AppAwareMode { get; set; } = true;
     public bool DarkMode { get; set; } = true;

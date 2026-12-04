@@ -44,6 +44,7 @@ public partial class SettingsWindow : Window
         ShowOnStartupCheck.IsChecked = c.ShowSettingsOnStartup;
         Fill(HotkeyBox, ["Ctrl+Space", "Ctrl+Shift", "Alt+Z"], c.Hotkey);
         Fill(LanguageBox, ["vi", "en"], c.Language);
+        Fill(QuickHotkeyBox, ["Ctrl+.", "Ctrl+Alt+E", "Alt+E", "Off"], c.QuickToolsHotkey);
         Fill(RuleModeBox, Enum.GetValues<InputMode>(), InputMode.EN);
         Fill(CharsetBox, Enum.GetValues<ViCharset>(), c.Vi.Charset);
         Fill(MethodBox, Enum.GetValues<ViInputMethod>(), c.Vi.InputMethod);
@@ -183,6 +184,7 @@ public partial class SettingsWindow : Window
         ShowOnStartupCheck.Content = t("general.showonstartup");
         HotkeyLabel.Text = t("wizard.hotkey");
         LanguageLabel.Text = t("general.language");
+        QuickHotkeyLabel.Text = t("settings.quickhotkey");
         StartupCheck.Content = t("general.startup");
         DarkCheck.Content = t("general.darkmode");
         AppAwareCheck.Content = t("general.appaware");
@@ -336,6 +338,7 @@ public partial class SettingsWindow : Window
         var c = _ime.Config;
         c.Hotkey = (string)HotkeyBox.SelectedItem;
         c.Language = (string)LanguageBox.SelectedItem;
+        c.QuickToolsHotkey = (string)QuickHotkeyBox.SelectedItem;
         c.DarkMode = DarkCheck.IsChecked == true;
         c.AppAwareMode = AppAwareCheck.IsChecked == true;
         // Mutate in place: the engines hold references to these collections.

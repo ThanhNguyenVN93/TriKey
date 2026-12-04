@@ -318,6 +318,8 @@ string SimulateTyping(IEngine engine, string keys)
             ShowModeNotification = true,
             ShowSettingsOnStartup = true,
             SettingsExpanded = true,
+            QuickToolsHotkey = "Alt+E",
+            RecentQuickItems = ["❤️", "→"],
             Macros = new() { ["ko"] = "không" },
         };
         cfg.Vi.InputMethod = ViInputMethod.VNI;
@@ -329,13 +331,16 @@ string SimulateTyping(IEngine engine, string keys)
         Assert(loaded.Hotkey == "Alt+Z" && !loaded.DarkMode && loaded.Language == "en"
                && loaded.WizardCompleted && loaded.BeepOnModeSwitch && loaded.ShowModeNotification
                && loaded.ShowSettingsOnStartup && loaded.SettingsExpanded
+               && loaded.QuickToolsHotkey == "Alt+E" && loaded.RecentQuickItems.SequenceEqual(["❤️", "→"])
                && loaded.Macros["ko"] == "không" && loaded.Vi.InputMethod == ViInputMethod.VNI
                && loaded.Vi.UseClipboardForUnicode && loaded.Zh.Traditional,
             "ConfigManager.RoundTrip");
 
-        File.WriteAllText(cfgPath, "{\"Hotkey\": null, \"Language\": null, \"Macros\": {\"a\": null}}");
+        File.WriteAllText(cfgPath, "{\"Hotkey\": null, \"QuickToolsHotkey\": null, \"RecentQuickItems\": [null, \"😀\"], \"Language\": null, \"Macros\": {\"a\": null}}");
         var sanitized = mgr.Load();
-        Assert(sanitized.Hotkey == "Ctrl+Space" && sanitized.Language == "vi" && sanitized.Macros.Count == 0,
+        Assert(sanitized.Hotkey == "Ctrl+Space" && sanitized.QuickToolsHotkey == "Ctrl+."
+               && sanitized.RecentQuickItems.SequenceEqual(["😀"])
+               && sanitized.Language == "vi" && sanitized.Macros.Count == 0,
             "ConfigManager.SanitizeNullFields");
 
         File.WriteAllText(cfgPath, "{ broken json");
@@ -354,6 +359,13 @@ string SimulateTyping(IEngine engine, string keys)
         Localization.Get(k, "vi") != k && Localization.Get(k, "en") != k);
     Assert(allLocalized && Localization.Keys.Count() >= 35, "Localization.AllKeysBiLingual");
     Assert(QuickToolsData.Emojis.Count >= 5 && QuickToolsData.SpecialCharacters.Count >= 5, "QuickToolsData.Populated");
+    Assert(QuickToolsData.Search("tim").Contains("❤️") && QuickToolsData.Search("tìm").Contains("❤️"),
+        "QuickToolsData.Search_DiacriticInsensitive");
+    Assert(QuickToolsData.Search("arrow").Contains("→") && QuickToolsData.Search("vnd").Contains("₫"),
+        "QuickToolsData.Search_EnAndViKeywords");
+    Assert(QuickToolsData.Search("can").FirstOrDefault() == "√" && QuickToolsData.Search("do").FirstOrDefault() == "°",
+        "QuickToolsData.Search_ExactBeforePrefix");
+    Assert(QuickToolsData.Search("   ").Count == 0, "QuickToolsData.Search_Empty");
 }
 
 // 6. UpdateService (ParseVersion, IsNewer, ParseRelease, VerifySha256, ExtractExe, ApplyStagedUpdate)

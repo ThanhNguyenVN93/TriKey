@@ -1,10 +1,26 @@
 <Window x:Class="TriKey.App.Windows.QuickToolsWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Width="460" Height="540" Topmost="True" WindowStartupLocation="CenterScreen"
+        Width="460" Height="540" Topmost="True" WindowStartupLocation="Manual"
         Icon="pack://application:,,,/TriKey;component/Assets/trikey.ico"
         Background="{DynamicResource BackgroundBrush}" Foreground="{DynamicResource TextBrush}">
-    <TabControl Margin="8">
+    <DockPanel>
+        <DockPanel DockPanel.Dock="Top" Margin="8,8,8,0">
+            <Button x:Name="PinToggle" DockPanel.Dock="Right" Content="📌" FontFamily="Segoe UI Emoji, Segoe UI Symbol, Segoe UI" Click="OnTogglePin"/>
+            <TextBlock x:Name="SearchLabel" VerticalAlignment="Center" Margin="0,0,8,0"/>
+            <TextBox x:Name="SearchBox" VerticalContentAlignment="Center" TextChanged="OnSearchChanged" KeyDown="OnSearchKeyDown"/>
+        </DockPanel>
+        <StackPanel x:Name="RecentBar" DockPanel.Dock="Top" Margin="8,4,8,0">
+            <TextBlock x:Name="RecentLabel"/>
+            <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+                <StackPanel x:Name="RecentPanel" Orientation="Horizontal"/>
+            </ScrollViewer>
+        </StackPanel>
+        <Grid>
+        <ScrollViewer x:Name="SearchResults" VerticalScrollBarVisibility="Auto" Visibility="Collapsed" Margin="8">
+            <WrapPanel x:Name="SearchPanel"/>
+        </ScrollViewer>
+    <TabControl x:Name="ToolTabs" Margin="8">
         <TabItem x:Name="EmojiTab">
             <ScrollViewer VerticalScrollBarVisibility="Auto">
                 <StackPanel x:Name="EmojiPanel" Margin="6"/>
@@ -50,4 +66,6 @@
             </DockPanel>
         </TabItem>
     </TabControl>
+        </Grid>
+    </DockPanel>
 </Window>
