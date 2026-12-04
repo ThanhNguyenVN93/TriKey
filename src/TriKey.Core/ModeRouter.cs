@@ -12,6 +12,25 @@ public sealed class ModeRouter
 
     public InputMode CurrentMode { get; private set; }
 
+    private static readonly HashSet<string> AutocompleteProcesses = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "chrome.exe", "msedge.exe", "brave.exe", "opera.exe", "vivaldi.exe", "coccoc.exe", "firefox.exe", "excel.exe",
+    };
+
+    /// <summary>Accepts a process name or full path.</summary>
+    public static bool IsBrowserOrExcelProcess(string? name) =>
+        NormalizeExeName(name) is { } file && AutocompleteProcesses.Contains(file);
+
+    private static string? NormalizeExeName(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return null;
+        var trimmed = name.Trim();
+        var file = trimmed[(trimmed.LastIndexOfAny(['\\', '/']) + 1)..];
+        if (file.Length == 0) return null;
+        if (!file.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) file += ".exe";
+        return file;
+    }
+
     public event Action<InputMode>? ModeChanged;
 
     public InputMode Cycle()
@@ -35,9 +54,7 @@ public sealed class ModeRouter
     /// <summary>Accepts a process name or full path. Returns true if a rule matched.</summary>
     public bool OnForegroundAppChanged(string? processName)
     {
-        if (!_config.AppAwareMode || string.IsNullOrWhiteSpace(processName)) return false;
-        var name = processName[(processName.LastIndexOfAny(['\\', '/']) + 1)..];
-        if (!name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) name += ".exe";
+        if (!_config.AppAwareMode || NormalizeExeName(processName) is not { } name) return false;
         foreach (var (app, mode) in _config.AppRules)
         {
             if (!string.Equals(app, name, StringComparison.OrdinalIgnoreCase)) continue;

@@ -13,7 +13,7 @@
 | [TriKey.sln](./TriKey.sln) | Solution `.NET 10` (`TriKey.Core`, `TriKey.App`, `TriKey.Tests`) |
 | [src/TriKey.Core](./src/TriKey.Core) | Lõi `VietnameseEngine`, `ChineseEngine`, `ModeRouter`, `ConfigManager`, `Localization`, `QuickToolsData`, `UpdateService` |
 | [src/TriKey.App](./src/TriKey.App) | Ứng dụng WPF + Win32 Hook (`WH_KEYBOARD_LL`, `SendInput`), Floating Bar, Candidate 9×5, Wizard, Settings, Quick Tools, Tray |
-| [tests/TriKey.Tests](./tests/TriKey.Tests) | Bộ kiểm thử tự động `SelfTest` (77 test cases) |
+| [tests/TriKey.Tests](./tests/TriKey.Tests) | Bộ kiểm thử tự động `SelfTest` (82 test cases) |
 | [scripts/setup_deps.ps1](./scripts/setup_deps.ps1) | Tải bộ từ điển `iDvel/rime-ice` (`.dict.yaml`) vào `data/rime-ice` & `%LocalAppData%\TriKey\rime-ice` |
 | [scripts/package.ps1](./scripts/package.ps1) | Đóng gói `TriKey-v{ver}-win-x64.zip` + `SHA256SUMS.txt` |
 
@@ -23,7 +23,7 @@
 # Build toàn bộ solution
 dotnet build TriKey.sln -m:1 --disable-build-servers
 
-# Chạy bộ kiểm thử tự động (77 test cases)
+# Chạy bộ kiểm thử tự động (82 test cases)
 dotnet run --project tests/TriKey.Tests/TriKey.Tests.csproj
 
 # Chạy ứng dụng TriKey

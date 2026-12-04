@@ -20,6 +20,7 @@ public partial class CandidateWindow : Window
         SourceInitialized += (_, _) => NativeMethods.MakeNoActivate(this);
         SizeChanged += (_, _) => Reposition();
         _ime.CandidatesChanged += Show;
+        _ime.CaretUpdated += Reposition;
     }
 
     private void Show(EngineResult? result)
@@ -73,7 +74,7 @@ public partial class CandidateWindow : Window
     {
         if (!IsVisible) return;
         var hwnd = new WindowInteropHelper(this).Handle;
-        var caret = ImeController.GetCaretScreenPoint();
+        var caret = _ime.GetCaretScreenPoint();
         // Work in physical pixels so mixed-DPI monitors place the window correctly.
         Move(hwnd, (int)caret.X, (int)caret.Y);
         if (!NativeMethods.GetWindowRect(hwnd, out var r)) return;

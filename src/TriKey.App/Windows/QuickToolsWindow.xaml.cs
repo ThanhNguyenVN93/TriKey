@@ -1,8 +1,13 @@
+using System.IO;
 using System.Net.Http;
+using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Ink;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using TriKey.App.Services;
 using TriKey.Core;
 
@@ -10,31 +15,90 @@ namespace TriKey.App.Windows;
 
 public partial class QuickToolsWindow : Window
 {
-    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(60) };
+    private enum AiProvider { Anthropic, OpenAI, Gemini }
+
+    // No auto-redirect: the API key headers must never follow a redirect to another host.
+    private static readonly HttpClient Http = new(new SocketsHttpHandler { AllowAutoRedirect = false })
+    {
+        Timeout = TimeSpan.FromSeconds(60),
+    };
+
+    // Offline fallback: common Simplified characters by stroke count (no shape matching).
+    private static readonly string[] ByStrokeCount =
+    [
+        "一乙",
+        "二十人八九了力又入几儿七",
+        "三大小上下口土工女子山川也个么之",
+        "中文日月水火木天心手方不五六公分今",
+        "四他世出生本正白目田石电打去外民",
+        "好字吗有在次老同自会回西多名问因",
+        "我你还这没来两声快时听医走",
+        "的国学明和朋些事到现",
+        "是说很看点要南面春",
+        "家高钱请课难爱能起真",
+        "做得情常唱第您",
+        "喜谢就最道喝等",
+    ];
+
     private readonly ImeController _ime;
     private readonly CancellationTokenSource _cts = new();
     private bool _closed;
+    private int _inFlight;
     private bool _translating;
+    private bool _recognizing;
     private bool _hasTranslation;
+    private int _strokeVersion;
 
     public QuickToolsWindow(ImeController ime)
     {
         _ime = ime;
         InitializeComponent();
-        Closed += (_, _) => { _closed = true; _cts.Cancel(); _cts.Dispose(); };
+        Closed += (_, _) =>
+        {
+            _closed = true;
+            _cts.Cancel();
+            if (_inFlight == 0) _cts.Dispose();
+        };
         var english = ime.Config.Language == "en";
         Title = ime.T("menu.quicktools");
         EmojiTab.Header = ime.T("tools.emoji");
         SymbolTab.Header = ime.T("tools.symbols");
         Fill(EmojiPanel, QuickToolsData.Emojis, english);
         Fill(SymbolPanel, QuickToolsData.SpecialCharacters, english);
-        NoticeText.Text = english
-            ? "Optional. The text you translate is sent to Anthropic with your own API key. The key is not saved."
-            : "Tùy chọn. Văn bản cần dịch được gửi tới Anthropic bằng API key của bạn. Key không được lưu.";
+
+        ProviderBox.SelectionChanged += (_, _) => OnProviderChanged();
+        ProviderBox.ItemsSource = Enum.GetValues<AiProvider>();
+        ProviderBox.SelectedIndex = 0;
         TargetBox.ItemsSource = new[] { "Tiếng Việt", "中文", "English" };
         TargetBox.SelectedIndex = 0;
         TranslateButton.Content = english ? "Translate" : "Dịch";
         InsertButton.Content = english ? "Insert" : "Chèn";
+        InsertButton.IsEnabled = false;
+
+        HandwritingTab.Header = ime.T("tools.handwriting");
+        UndoButton.Content = ime.T("tools.undo");
+        ClearButton.Content = ime.T("tools.clear");
+        RecognizeButton.Content = ime.T("tools.ai.recognize");
+        HandwritingCanvas.DefaultDrawingAttributes = new DrawingAttributes { Color = Colors.Black, Width = 5, Height = 5 };
+        HandwritingCanvas.Strokes.StrokesChanged += (_, _) => ShowStrokeCandidates();
+    }
+
+    private AiProvider Provider => ProviderBox.SelectedItem is AiProvider p ? p : AiProvider.Anthropic;
+
+    private static string DefaultModel(AiProvider provider) => provider switch
+    {
+        AiProvider.OpenAI => "gpt-4o-mini",
+        AiProvider.Gemini => "gemini-2.5-flash",
+        _ => "claude-haiku-4-5",
+    };
+
+    private void OnProviderChanged()
+    {
+        KeyBox.Clear();   // never send one provider's key to another
+        ModelBox.Text = DefaultModel(Provider);
+        NoticeText.Text = _ime.Config.Language == "en"
+            ? $"Optional. Text to translate and handwriting images are sent to {Provider} with your own API key. The key is not saved."
+            : $"Tùy chọn. Văn bản cần dịch và ảnh chữ viết tay được gửi tới {Provider} bằng API key của bạn. Key không được lưu.";
     }
 
     private void Fill(Panel panel, IReadOnlyList<QuickToolCategory> categories, bool english)
@@ -43,15 +107,19 @@ public partial class QuickToolsWindow : Window
         {
             panel.Children.Add(new TextBlock { Text = english ? category.NameEn : category.NameVi, Margin = new Thickness(0, 6, 0, 2) });
             var wrap = new WrapPanel();
-            foreach (var item in category.Items)
-            {
-                var button = new Button { Content = item, FontSize = 18, MinWidth = 36, Padding = new Thickness(4) };
-                button.Click += (_, _) => _ime.InsertIntoLastWindow(item);
-                wrap.Children.Add(button);
-            }
+            foreach (var item in category.Items) wrap.Children.Add(InsertableButton(item));
             panel.Children.Add(wrap);
         }
     }
+
+    private Button InsertableButton(string text)
+    {
+        var button = new Button { Content = text, FontSize = 18, MinWidth = 36, Padding = new Thickness(4) };
+        button.Click += (_, _) => _ime.InsertIntoLastWindow(text);
+        return button;
+    }
+
+    // ---- AI ----
 
     private async void OnTranslate(object sender, RoutedEventArgs e)
     {
@@ -60,31 +128,17 @@ public partial class QuickToolsWindow : Window
         var text = SourceBox.Text.Trim();
         if (key.Length == 0 || text.Length == 0) return;
 
-        var model = ModelBox.Text.Trim();
-        if (model.Length == 0) model = "claude-haiku-4-5";
-
         _translating = true;
+        _inFlight++;
         _hasTranslation = false;
         TranslateButton.IsEnabled = false;
         InsertButton.IsEnabled = false;
         OutputBox.Text = "…";
         try
         {
-            using var request = new HttpRequestMessage(HttpMethod.Post, "https://api.anthropic.com/v1/messages");
-            request.Headers.Add("x-api-key", key);
-            request.Headers.Add("anthropic-version", "2023-06-01");
-            request.Content = JsonContent.Create(new
-            {
-                model,
-                max_tokens = 2048,
-                system = $"Translate the user's text into {TargetBox.SelectedItem}. Reply with the translation only.",
-                messages = new[] { new { role = "user", content = text } },
-            });
-            using var response = await Http.SendAsync(request, _cts.Token);
-            var body = await response.Content.ReadAsStringAsync(_cts.Token);
+            var (ok, output) = await AskAsync(key,
+                $"Translate the user's text into {TargetBox.SelectedItem}. Reply with the translation only.", text, null);
             if (_closed) return;
-
-            var (ok, output) = ExtractTranslationResponse(response, body);
             _hasTranslation = ok;
             OutputBox.Text = output;
         }
@@ -102,6 +156,7 @@ public partial class QuickToolsWindow : Window
         finally
         {
             _translating = false;
+            if (--_inFlight == 0 && _closed) _cts.Dispose();
             if (!_closed)
             {
                 TranslateButton.IsEnabled = true;
@@ -110,36 +165,198 @@ public partial class QuickToolsWindow : Window
         }
     }
 
-    private static (bool Ok, string Text) ExtractTranslationResponse(HttpResponseMessage response, string body)
+    /// <summary>Sends one prompt, optionally with a PNG image, to the selected provider.</summary>
+    private async Task<(bool Ok, string Text)> AskAsync(string key, string system, string text, byte[]? png)
+    {
+        if (key.Any(c => c <= 0x20 || c >= 0x7F))
+            return (false, _ime.Config.Language == "en" ? "Invalid API key format." : "API key không hợp lệ.");
+
+        var token = _cts.Token;
+        var provider = Provider;
+        var model = ModelBox.Text.Trim();
+        if (model.Length == 0) model = DefaultModel(provider);
+        var image = png is null ? null : System.Convert.ToBase64String(png);
+
+        var url = provider switch
+        {
+            AiProvider.OpenAI => "https://api.openai.com/v1/chat/completions",
+            AiProvider.Gemini =>
+                $"https://generativelanguage.googleapis.com/v1beta/models/{Uri.EscapeDataString(model)}:generateContent",
+            _ => "https://api.anthropic.com/v1/messages",
+        };
+        using var request = new HttpRequestMessage(HttpMethod.Post, url);
+        object body;
+        switch (provider)
+        {
+            case AiProvider.OpenAI:
+            {
+                request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
+                var content = new List<object> { new { type = "text", text } };
+                if (image is not null)
+                    content.Add(new { type = "image_url", image_url = new { url = "data:image/png;base64," + image } });
+                body = new
+                {
+                    model,
+                    messages = new object[] { new { role = "system", content = system }, new { role = "user", content } },
+                };
+                break;
+            }
+            case AiProvider.Gemini:
+            {
+                request.Headers.Add("x-goog-api-key", key);   // header, so the key never appears in a URL
+                var parts = new List<object> { new { text } };
+                if (image is not null) parts.Add(new { inline_data = new { mime_type = "image/png", data = image } });
+                body = new
+                {
+                    system_instruction = new { parts = new[] { new { text = system } } },
+                    contents = new[] { new { role = "user", parts } },
+                };
+                break;
+            }
+            default:
+            {
+                request.Headers.Add("x-api-key", key);
+                request.Headers.Add("anthropic-version", "2023-06-01");
+                var content = new List<object> { new { type = "text", text } };
+                if (image is not null)
+                    content.Add(new { type = "image", source = new { type = "base64", media_type = "image/png", data = image } });
+                body = new { model, max_tokens = 2048, system, messages = new[] { new { role = "user", content } } };
+                break;
+            }
+        }
+        request.Content = JsonContent.Create(body);
+        using var response = await Http.SendAsync(request, token);
+        var responseBody = await response.Content.ReadAsStringAsync(token);
+        return ParseResponse(provider, response, responseBody);
+    }
+
+    private static (bool Ok, string Text) ParseResponse(AiProvider provider, HttpResponseMessage response, string body)
     {
         try
         {
             using var json = JsonDocument.Parse(body);
             var root = json.RootElement;
-            if (response.IsSuccessStatusCode && root.TryGetProperty("content", out var content)
-                && content.ValueKind == JsonValueKind.Array)
+            if (response.IsSuccessStatusCode)
             {
-                var parts = content.EnumerateArray()
-                    .Where(b => b.TryGetProperty("type", out var t) && t.GetString() == "text"
-                        && b.TryGetProperty("text", out var v) && v.ValueKind == JsonValueKind.String)
-                    .Select(b => b.GetProperty("text").GetString());
-                var result = string.Concat(parts);
-                return (result.Length > 0, result);
+                var result = provider switch
+                {
+                    AiProvider.OpenAI => root.GetProperty("choices")[0].GetProperty("message")
+                        .GetProperty("content").GetString() ?? "",
+                    AiProvider.Gemini => JoinText(root.GetProperty("candidates")[0].GetProperty("content")
+                        .GetProperty("parts")),
+                    _ => JoinText(root.GetProperty("content")),
+                };
+                if (result.Length > 0) return (true, result);
             }
             if (root.TryGetProperty("error", out var err)
                 && err.TryGetProperty("message", out var msg) && msg.ValueKind == JsonValueKind.String)
                 return (false, msg.GetString() ?? $"HTTP {(int)response.StatusCode}");
         }
-        catch (JsonException)
+        catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException
+            or IndexOutOfRangeException)
         {
         }
-        return (false, string.IsNullOrWhiteSpace(body)
-            ? $"HTTP {(int)response.StatusCode} {response.ReasonPhrase}"
-            : $"HTTP {(int)response.StatusCode}: {body}");
+        if (string.IsNullOrWhiteSpace(body))
+            return (false, $"HTTP {(int)response.StatusCode} {response.ReasonPhrase}");
+        var preview = body.Length > 500 ? body[..500] + "…" : body;
+        return (false, $"HTTP {(int)response.StatusCode}: {preview}");
     }
+
+    // Anthropic content blocks and Gemini parts both carry their text in a "text" property.
+    private static string JoinText(JsonElement blocks) => string.Concat(blocks.EnumerateArray()
+        .Select(b => b.TryGetProperty("text", out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null));
 
     private void OnInsert(object sender, RoutedEventArgs e)
     {
         if (!_translating && _hasTranslation && OutputBox.Text.Length > 0) _ime.InsertIntoLastWindow(OutputBox.Text);
+    }
+
+    // ---- handwriting ----
+
+    private void ShowStrokeCandidates()
+    {
+        _strokeVersion++;
+        HandwritingCandidates.Children.Clear();
+        HandwritingStatus.Text = "";
+        var count = HandwritingCanvas.Strokes.Count;
+        if (count < 1 || count > ByStrokeCount.Length) return;
+        foreach (var c in ByStrokeCount[count - 1])
+            HandwritingCandidates.Children.Add(InsertableButton(c.ToString()));
+    }
+
+    private void OnUndoStroke(object sender, RoutedEventArgs e)
+    {
+        var strokes = HandwritingCanvas.Strokes;
+        if (strokes.Count > 0) strokes.RemoveAt(strokes.Count - 1);
+    }
+
+    private void OnClearStrokes(object sender, RoutedEventArgs e) => HandwritingCanvas.Strokes.Clear();
+
+    private byte[] RenderStrokes()
+    {
+        var width = Math.Max(1, (int)HandwritingCanvas.ActualWidth);
+        var height = Math.Max(1, (int)HandwritingCanvas.ActualHeight);
+        var visual = new DrawingVisual();
+        using (var dc = visual.RenderOpen())
+        {
+            dc.DrawRectangle(Brushes.White, null, new Rect(0, 0, width, height));
+            HandwritingCanvas.Strokes.Draw(dc);
+        }
+        var bitmap = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
+        bitmap.Render(visual);
+        var encoder = new PngBitmapEncoder();
+        encoder.Frames.Add(BitmapFrame.Create(bitmap));
+        using var stream = new MemoryStream();
+        encoder.Save(stream);
+        return stream.ToArray();
+    }
+
+    private async void OnRecognize(object sender, RoutedEventArgs e)
+    {
+        if (_recognizing || _closed || HandwritingCanvas.Strokes.Count == 0) return;
+        var key = KeyBox.Password.Trim();
+        if (key.Length == 0)
+        {
+            HandwritingStatus.Text = _ime.Config.Language == "en"
+                ? "Enter an API key in the AI tab first."
+                : "Hãy nhập API key ở thẻ AI trước.";
+            return;
+        }
+
+        var version = _strokeVersion;
+        _recognizing = true;
+        _inFlight++;
+        RecognizeButton.IsEnabled = false;
+        HandwritingStatus.Text = "…";
+        try
+        {
+            var (ok, output) = await AskAsync(key,
+                "Recognize the handwritten Chinese in the image. Reply only with up to 5 candidates, "
+                + "most likely first, separated by spaces.",
+                "Recognize this handwriting.", RenderStrokes());
+            if (_closed || version != _strokeVersion) return;
+            if (!ok)
+            {
+                HandwritingStatus.Text = output;
+                return;
+            }
+            HandwritingStatus.Text = "";
+            HandwritingCandidates.Children.Clear();
+            foreach (var candidate in output.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Take(5))
+                HandwritingCandidates.Children.Add(InsertableButton(candidate));
+        }
+        catch (OperationCanceledException) when (_closed)
+        {
+        }
+        catch (Exception ex)
+        {
+            if (!_closed && version == _strokeVersion) HandwritingStatus.Text = ex.Message;
+        }
+        finally
+        {
+            _recognizing = false;
+            if (--_inFlight == 0 && _closed) _cts.Dispose();
+            if (!_closed) RecognizeButton.IsEnabled = true;
+        }
     }
 }

@@ -20,19 +20,23 @@ public sealed class ChineseEngine : IEngine
 {
     private sealed record Entry(string Word, string Joined, string Initials, double Weight);
 
+    private sealed record Lexicon(
+        List<Entry> All,
+        List<Entry> ByJoined,
+        Dictionary<string, List<Entry>> ByPinyin,
+        Dictionary<string, List<Entry>> ByInitials);
+
     private const int VkBack = 0x08, VkReturn = 0x0D, VkEscape = 0x1B, VkSpace = 0x20, VkPageUp = 0x21, VkPageDown = 0x22;
     private const int MaxInput = 64, MaxPredictive = 100;
 
+    private readonly Lock _sync = new();
     private readonly ZhSettings _settings;
     private readonly string? _userDbPath;
-    private readonly Dictionary<string, List<Entry>> _byPinyin = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, List<Entry>> _byInitials = new(StringComparer.Ordinal);
-    private readonly List<Entry> _all = [];
-    private readonly List<Entry> _byJoined = [];
-    private readonly HashSet<(string, string)> _seen = [];
     private readonly Dictionary<char, char> _s2t = [];
     private readonly Dictionary<string, string> _s2tPhrases = new(StringComparer.Ordinal);
     private readonly Dictionary<string, UserEntry> _user = new(StringComparer.Ordinal);
+    private Lexicon _lexicon;
+    private long _reloadSeq;
 
     private string _input = "";
     private string _composed = "";   // words already chosen for the current composition
@@ -46,24 +50,73 @@ public sealed class ChineseEngine : IEngine
     {
         _settings = settings;
         _userDbPath = userDbPath;
-        LoadEmbedded();
-        var extDir = settings.ExternalDictionaryDir;
+        LoadS2T();
+        _lexicon = BuildLexicon(settings.ExternalDictionaryDir);
+        LoadUserDb();
+    }
+
+    public int DictionaryCount
+    {
+        get { lock (_sync) return _lexicon.All.Count; }
+    }
+
+    /// <summary>Reloads the embedded and external lexicons; the user dictionary is kept.</summary>
+    public void ReloadDictionaries()
+    {
+        var seq = Interlocked.Increment(ref _reloadSeq);
+        string? extDir;
+        lock (_sync) extDir = _settings.ExternalDictionaryDir;
+        var lexicon = BuildLexicon(extDir);
+        ApplyLexicon(lexicon, seq);
+    }
+
+    /// <summary>Builds the embedded and external lexicons off the caller thread, then swaps atomically.</summary>
+    public async Task ReloadDictionariesAsync(CancellationToken token = default)
+    {
+        var seq = Interlocked.Increment(ref _reloadSeq);
+        string? extDir;
+        lock (_sync) extDir = _settings.ExternalDictionaryDir;
+        var lexicon = await Task.Run(() => BuildLexicon(extDir, token), token).ConfigureAwait(true);
+        ApplyLexicon(lexicon, seq);
+    }
+
+    private void ApplyLexicon(Lexicon lexicon, long seq)
+    {
+        lock (_sync)
+        {
+            if (seq != Volatile.Read(ref _reloadSeq)) return;
+            Reset();
+            _lexicon = lexicon;
+        }
+    }
+
+    private static Lexicon BuildLexicon(string? extDir, CancellationToken token = default)
+    {
+        var all = new List<Entry>();
+        var seen = new HashSet<(string, string)>();
+        foreach (var line in ReadResource("rime_ice_builtin.tsv")) AddLine(line, all, seen);
+
         if (string.IsNullOrWhiteSpace(extDir))
         {
             var localRime = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "TriKey", "rime-ice");
             var appRime = Path.Combine(AppContext.BaseDirectory, "data", "rime-ice");
             extDir = Directory.Exists(localRime) ? localRime : appRime;
         }
-        LoadExternal(extDir);
-        _all.Sort((a, b) => b.Weight.CompareTo(a.Weight));
-        _byJoined.AddRange(_all);
-        _byJoined.Sort((a, b) => string.CompareOrdinal(a.Joined, b.Joined));
-        foreach (var e in _all)
+        LoadExternal(extDir, all, seen, token);
+        token.ThrowIfCancellationRequested();
+
+        all.Sort((a, b) => b.Weight.CompareTo(a.Weight));
+        var byJoined = new List<Entry>(all);
+        byJoined.Sort((a, b) => string.CompareOrdinal(a.Joined, b.Joined));
+        var byPinyin = new Dictionary<string, List<Entry>>(StringComparer.Ordinal);
+        var byInitials = new Dictionary<string, List<Entry>>(StringComparer.Ordinal);
+        foreach (var e in all)
         {
-            Add(_byPinyin, e.Joined, e);
-            Add(_byInitials, e.Initials, e);
+            token.ThrowIfCancellationRequested();
+            Add(byPinyin, e.Joined, e);
+            Add(byInitials, e.Initials, e);
         }
-        LoadUserDb();
+        return new Lexicon(all, byJoined, byPinyin, byInitials);
     }
 
     private int PageSize => _settings.PageSize >= 45 ? 45 : Math.Clamp(_settings.PageSize, 5, 9);
@@ -75,87 +128,96 @@ public sealed class ChineseEngine : IEngine
     /// <summary>Switches between the single row and the 9x5 grid.</summary>
     public EngineResult SetExpanded(bool expanded)
     {
-        Expanded = expanded;
-        _page = 0;
-        return State();
+        lock (_sync)
+        {
+            Expanded = expanded;
+            _page = 0;
+            return State();
+        }
     }
 
     public void Reset()
     {
-        _input = _composed = "";
-        _candidates = [];
-        _page = 0;
+        lock (_sync)
+        {
+            _input = _composed = "";
+            _candidates = [];
+            _page = 0;
+        }
     }
 
     public EngineResult ProcessKey(KeyEvent key)
     {
-        if (key.IsCtrl || key.IsAlt) return EngineResult.PassThrough;
-        var c = key.Char;
-        var composing = _input.Length > 0;
-
-        if (char.IsAsciiLetterLower(c) || (composing && (char.IsAsciiLetter(c) || c == '\'')))
+        lock (_sync)
         {
-            _lastWasDigit = false;
-            if (_input.Length < MaxInput) _input += char.ToLowerInvariant(c);
-            Refresh();
-            return State();
-        }
+            if (key.IsCtrl || key.IsAlt) return EngineResult.PassThrough;
+            var c = key.Char;
+            var composing = _input.Length > 0;
 
-        if (composing)
-        {
-            switch (key.VkCode)
+            if (char.IsAsciiLetterLower(c) || (composing && (char.IsAsciiLetter(c) || c == '\'')))
             {
-                case VkBack:
-                    _input = _input[..^1];
-                    if (_input.Length == 0)
-                        return _composed.Length > 0 ? Commit(_composed) : new EngineResult { Handled = true, PageSize = EffectivePageSize };
-                    Refresh();
-                    return State();
-                case VkEscape:
-                    Reset();
-                    return new EngineResult { Handled = true, PageSize = EffectivePageSize };
-                case VkReturn:
-                    return Commit(_composed + _input);
-                case VkSpace:
-                    return _candidates.Count > 0 ? SelectCandidate(_page * EffectivePageSize) : Commit(_composed + _input);
-                case VkPageUp:
-                    return ChangePage(-1);
-                case VkPageDown:
-                    return ChangePage(1);
+                _lastWasDigit = false;
+                if (_input.Length < MaxInput) _input += char.ToLowerInvariant(c);
+                Refresh();
+                return State();
             }
-            if (c == '-') return ChangePage(-1);
-            if (c == '=') return ChangePage(1);
-            if (c is >= '1' and <= '9')
+
+            if (composing)
             {
-                var index = _page * EffectivePageSize + (c - '1');
-                return index < _candidates.Count && c - '1' < EffectivePageSize ? SelectCandidate(index) : State();
-            }
-            if (c != '\0' && !char.IsControl(c))
-            {
-                // Punctuation: commit the first candidate, then the punctuation.
-                var text = _composed + (_candidates.Count > 0 ? Convert(_candidates[0].Text) : _input);
-                if (_candidates.Count > 0)
+                switch (key.VkCode)
                 {
-                    Learn(_candidates[0]);
-                    text += _input[Math.Min(_candidates[0].Consumed, _input.Length)..];
+                    case VkBack:
+                        _input = _input[..^1];
+                        if (_input.Length == 0)
+                            return _composed.Length > 0 ? Commit(_composed) : new EngineResult { Handled = true, PageSize = EffectivePageSize };
+                        Refresh();
+                        return State();
+                    case VkEscape:
+                        Reset();
+                        return new EngineResult { Handled = true, PageSize = EffectivePageSize };
+                    case VkReturn:
+                        return Commit(_composed + _input);
+                    case VkSpace:
+                        return _candidates.Count > 0 ? SelectCandidate(_page * EffectivePageSize) : Commit(_composed + _input);
+                    case VkPageUp:
+                        return ChangePage(-1);
+                    case VkPageDown:
+                        return ChangePage(1);
                 }
-                return Commit(text + (Punctuate(c) ?? c.ToString()));
+                if (c == '-') return ChangePage(-1);
+                if (c == '=') return ChangePage(1);
+                if (c is >= '1' and <= '9')
+                {
+                    var index = _page * EffectivePageSize + (c - '1');
+                    return index < _candidates.Count && c - '1' < EffectivePageSize ? SelectCandidate(index) : State();
+                }
+                if (c != '\0' && !char.IsControl(c))
+                {
+                    // Punctuation: commit the first candidate, then the punctuation.
+                    var text = _composed + (_candidates.Count > 0 ? Convert(_candidates[0].Text) : _input);
+                    if (_candidates.Count > 0)
+                    {
+                        Learn(_candidates[0]);
+                        text += _input[Math.Min(_candidates[0].Consumed, _input.Length)..];
+                    }
+                    return Commit(text + (Punctuate(c) ?? c.ToString()));
+                }
+                return new EngineResult { Handled = true, Preedit = _composed + _input };
             }
-            return new EngineResult { Handled = true, Preedit = _composed + _input };
+
+            if (char.IsAsciiDigit(c))
+            {
+                _lastWasDigit = true;
+                return EngineResult.PassThrough;
+            }
+
+            var afterDigit = _lastWasDigit;
+            if (c != '\0') _lastWasDigit = false;
+            if (afterDigit && c is '.' or ',' or ':') return EngineResult.PassThrough;
+
+            var punct = Punctuate(c);
+            return punct is null ? EngineResult.PassThrough : new EngineResult { Handled = true, CommitText = punct };
         }
-
-        if (char.IsAsciiDigit(c))
-        {
-            _lastWasDigit = true;
-            return EngineResult.PassThrough;
-        }
-
-        var afterDigit = _lastWasDigit;
-        if (c != '\0') _lastWasDigit = false;
-        if (afterDigit && c is '.' or ',' or ':') return EngineResult.PassThrough;
-
-        var punct = Punctuate(c);
-        return punct is null ? EngineResult.PassThrough : new EngineResult { Handled = true, CommitText = punct };
     }
 
     private string? Punctuate(char c)
@@ -194,14 +256,17 @@ public sealed class ChineseEngine : IEngine
     /// <summary>Selects a candidate by its absolute index in the full list.</summary>
     public EngineResult SelectCandidate(int index)
     {
-        if (index < 0 || index >= _candidates.Count) return State();
-        var item = _candidates[index];
-        Learn(item);
-        _composed += Convert(item.Text);
-        _input = _input[Math.Min(item.Consumed, _input.Length)..].TrimStart('\'');
-        if (_input.Length == 0) return Commit(_composed);
-        Refresh();
-        return State();
+        lock (_sync)
+        {
+            if (index < 0 || index >= _candidates.Count) return State();
+            var item = _candidates[index];
+            Learn(item);
+            _composed += Convert(item.Text);
+            _input = _input[Math.Min(item.Consumed, _input.Length)..].TrimStart('\'');
+            if (_input.Length == 0) return Commit(_composed);
+            Refresh();
+            return State();
+        }
     }
 
     private EngineResult Commit(string text)
@@ -254,15 +319,15 @@ public sealed class ChineseEngine : IEngine
 
         if (code.Length > 0)
         {
-            var full = new List<Entry>(_byPinyin.GetValueOrDefault(code) ?? []);
-            full.AddRange(_byInitials.GetValueOrDefault(code) ?? []);
+            var full = new List<Entry>(_lexicon.ByPinyin.GetValueOrDefault(code) ?? []);
+            full.AddRange(_lexicon.ByInitials.GetValueOrDefault(code) ?? []);
             foreach (var e in full) AddItem(e.Word, code, e.Weight, code.Length);
             // Words the user taught for this input (e.g. composed sentences).
             foreach (var taught in _user.Values.Where(u => u.Pinyin == code)) AddItem(taught.Word, code, 0, code.Length);
 
             list = [.. list.OrderByDescending(x => x.Weight)];
 
-            if (!_byPinyin.ContainsKey(code) && Segment(code) is { } sentence)
+            if (!_lexicon.ByPinyin.ContainsKey(code) && Segment(code) is { } sentence)
             {
                 var sentenceUser = _user.GetValueOrDefault(UserKey(code, sentence));
                 if (sentenceUser?.Deleted != true && seen.Add(sentence))
@@ -277,12 +342,12 @@ public sealed class ChineseEngine : IEngine
             for (var len = code.Length - 1; len > 0; len--)
             {
                 var prefix = code[..len];
-                if (_byPinyin.TryGetValue(prefix, out var matches))
+                if (_lexicon.ByPinyin.TryGetValue(prefix, out var matches))
                     foreach (var e in matches) AddItem(e.Word, prefix, e.Weight, len);
             }
 
             // Nothing matched whole: still offer the first letter's abbreviation words.
-            if (list.Count == exactCount && exactCount == 0 && _byInitials.TryGetValue(code[..1], out var first))
+            if (list.Count == exactCount && exactCount == 0 && _lexicon.ByInitials.TryGetValue(code[..1], out var first))
                 foreach (var e in first) AddItem(e.Word, code[..1], e.Weight, 1);
         }
 
@@ -292,19 +357,20 @@ public sealed class ChineseEngine : IEngine
 
     private IEnumerable<Entry> FindPredictive(string code)
     {
+        var byJoined = _lexicon.ByJoined;
         var lo = 0;
-        var hi = _byJoined.Count;
+        var hi = byJoined.Count;
         while (lo < hi)
         {
             var mid = lo + ((hi - lo) / 2);
-            if (string.CompareOrdinal(_byJoined[mid].Joined, code) < 0) lo = mid + 1;
+            if (string.CompareOrdinal(byJoined[mid].Joined, code) < 0) lo = mid + 1;
             else hi = mid;
         }
         const int scanCap = 2000;
         var matches = new List<Entry>();
-        for (var i = lo; i < _byJoined.Count && matches.Count < scanCap; i++)
+        for (var i = lo; i < byJoined.Count && matches.Count < scanCap; i++)
         {
-            var e = _byJoined[i];
+            var e = byJoined[i];
             if (!e.Joined.StartsWith(code, StringComparison.Ordinal)) break;
             if (e.Joined.Length > code.Length) matches.Add(e);
         }
@@ -329,7 +395,7 @@ public sealed class ChineseEngine : IEngine
             for (var start = 0; start < end; start++)
             {
                 if (best[start] is not { } previous) continue;
-                if (!_byPinyin.TryGetValue(code[start..end], out var matches)) continue;
+                if (!_lexicon.ByPinyin.TryGetValue(code[start..end], out var matches)) continue;
                 var entry = matches[0];
                 var score = previous.Score + Math.Log(entry.Weight + 1) - 100;
                 if (best[end] is not { } current || score > current.Score) best[end] = (score, start, entry.Word);
@@ -383,14 +449,20 @@ public sealed class ChineseEngine : IEngine
 
     private void Edit(string word, string pinyin, Action<UserEntry> change)
     {
-        var (w, p) = Resolve(word, pinyin);
-        change(GetOrCreate(w, p));
-        SaveUserDb();
-        if (_input.Length > 0) Refresh();
+        lock (_sync)
+        {
+            var (w, p) = Resolve(word, pinyin);
+            change(GetOrCreate(w, p));
+            SaveUserDb();
+            if (_input.Length > 0) Refresh();
+        }
     }
 
-    public IReadOnlyList<UserEntry> GetUserEntries() =>
-        _user.Values.Where(e => !e.Deleted).OrderByDescending(e => e.Pinned).ThenByDescending(e => e.Count).ToList();
+    public IReadOnlyList<UserEntry> GetUserEntries()
+    {
+        lock (_sync)
+            return _user.Values.Where(e => !e.Deleted).OrderByDescending(e => e.Pinned).ThenByDescending(e => e.Count).ToList();
+    }
 
     private static readonly JsonSerializerOptions Json = new()
     {
@@ -452,9 +524,8 @@ public sealed class ChineseEngine : IEngine
         while (reader.ReadLine() is { } line) yield return line;
     }
 
-    private void LoadEmbedded()
+    private void LoadS2T()
     {
-        foreach (var line in ReadResource("rime_ice_builtin.tsv")) AddLine(line);
         foreach (var line in ReadResource("opencc_s2t.tsv"))
         {
             if (line.StartsWith('#')) continue;
@@ -467,20 +538,26 @@ public sealed class ChineseEngine : IEngine
         }
     }
 
-    private void LoadExternal(string? dir)
+    private static void LoadExternal(string? dir, List<Entry> all, HashSet<(string, string)> seen, CancellationToken token)
     {
         if (string.IsNullOrWhiteSpace(dir) || !Directory.Exists(dir)) return;
-        foreach (var path in Directory.EnumerateFiles(dir))
+        string[] files;
+        try { files = Directory.GetFiles(dir); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return; }
+        foreach (var path in files)
         {
+            token.ThrowIfCancellationRequested();
             var isYaml = path.EndsWith(".dict.yaml", StringComparison.OrdinalIgnoreCase);
             if (!isYaml && !path.EndsWith(".tsv", StringComparison.OrdinalIgnoreCase)) continue;
             try
             {
                 var inHeader = isYaml;
+                var lineNo = 0;
                 foreach (var line in File.ReadLines(path))
                 {
+                    if ((++lineNo & 0x3FF) == 0) token.ThrowIfCancellationRequested();
                     if (inHeader) { inHeader = line.Trim() != "..."; continue; }
-                    AddLine(line);
+                    AddLine(line, all, seen);
                 }
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -490,18 +567,19 @@ public sealed class ChineseEngine : IEngine
         }
     }
 
-    private void AddLine(string line)
+    private static void AddLine(string line, List<Entry> all, HashSet<(string, string)> seen)
     {
         if (line.Length == 0 || line.StartsWith('#')) return;
         var parts = line.Split('\t');
         if (parts.Length < 2 || string.IsNullOrWhiteSpace(parts[0])) return;
         var syllables = parts[1].ToLowerInvariant().Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        if (syllables.Length == 0) return;
+        // Some lexicons omit pinyin ("word<TAB>weight"); a number is not a reading.
+        if (syllables.Length == 0 || syllables.Any(s => !char.IsLetter(s[0]))) return;
         var weight = parts.Length > 2 && double.TryParse(parts[2], System.Globalization.CultureInfo.InvariantCulture, out var w)
             && double.IsFinite(w)
             ? Math.Max(0, w) : 1;
         var joined = string.Concat(syllables);
-        if (!_seen.Add((parts[0], joined))) return;
-        _all.Add(new Entry(parts[0], joined, string.Concat(syllables.Select(s => s[0])), weight));
+        if (!seen.Add((parts[0], joined))) return;
+        all.Add(new Entry(parts[0], joined, string.Concat(syllables.Select(s => s[0])), weight));
     }
 }

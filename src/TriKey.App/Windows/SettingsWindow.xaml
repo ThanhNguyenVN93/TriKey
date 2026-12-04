@@ -50,6 +50,7 @@
                                 <CheckBox x:Name="FjwzCheck"/>
                                 <CheckBox x:Name="QuickTelexCheck"/>
                                 <CheckBox x:Name="ClipboardCheck"/>
+                                <CheckBox x:Name="FixBrowserSuggestCheck"/>
                             </StackPanel>
                         </GroupBox>
                         <GroupBox x:Name="MacroGroup" Foreground="{DynamicResource TextBrush}">
@@ -102,6 +103,12 @@
                         <ComboBox x:Name="PageSizeBox" Margin="0,2,0,8"/>
                         <CheckBox x:Name="TraditionalCheck"/>
                         <CheckBox x:Name="PunctuationCheck"/>
+                        <TextBlock x:Name="RimeStatusText" Margin="0,8,0,2" TextWrapping="Wrap"/>
+                        <WrapPanel>
+                            <Button x:Name="DownloadRimeButton" Click="OnDownloadRime"/>
+                            <Button x:Name="BrowseRimeButton" Click="OnBrowseRime"/>
+                            <Button x:Name="ReloadRimeButton" Click="OnReloadRime"/>
+                        </WrapPanel>
                         <TextBlock x:Name="DictionaryLabel" Margin="0,8,0,2"/>
                         <ListBox x:Name="DictionaryList" Height="220"/>
                         <DockPanel>

@@ -43,6 +43,7 @@ public sealed class ViSettings
     public bool MacroEnabled { get; set; } = true;
     public bool MacroInEnglishMode { get; set; }
     public bool UseClipboardForUnicode { get; set; }
+    public bool FixBrowserSuggest { get; set; } = true;
 }
 
 public sealed class ZhSettings

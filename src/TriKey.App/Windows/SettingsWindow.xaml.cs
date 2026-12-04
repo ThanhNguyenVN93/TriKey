@@ -17,6 +17,8 @@ public partial class SettingsWindow : Window
     private CancellationTokenSource? _updateCts;
     private bool _closed;
     private bool _updateAppliedPendingRestart;
+    private CancellationTokenSource? _rimeCts;
+    private bool _rimeBusy;
 
     public SettingsWindow(ImeController ime)
     {
@@ -69,6 +71,85 @@ public partial class SettingsWindow : Window
         RefreshRules();
         RefreshMacros();
         RefreshDictionary();
+        FixBrowserSuggestCheck.IsChecked = c.Vi.FixBrowserSuggest;
+        RefreshRimeStatus();
+    }
+
+    private void RefreshRimeStatus()
+    {
+        RimeStatusText.Text = string.Format(_ime.T("zh.dict.status"), _ime.Chinese.DictionaryCount);
+        RimeStatusText.ToolTip = _ime.Config.Zh.ExternalDictionaryDir ?? RimeIceDownloader.DefaultDirectory;
+    }
+
+    private void SetRimeBusy(bool busy)
+    {
+        _rimeBusy = busy;
+        if (_closed) return;
+        DownloadRimeButton.IsEnabled = BrowseRimeButton.IsEnabled = ReloadRimeButton.IsEnabled = !busy;
+        if (busy) RimeStatusText.Text = "…";
+        else RefreshRimeStatus();
+    }
+
+    private async Task ReloadRimeAsync(CancellationToken token = default)
+    {
+        await _ime.Chinese.ReloadDictionariesAsync(token);
+        _ime.ResetEngines();
+    }
+
+    private async Task RunRimeTaskAsync(Func<Task> action)
+    {
+        if (_rimeBusy || _closed) return;
+        SetRimeBusy(true);
+        try
+        {
+            await action();
+        }
+        catch (OperationCanceledException) when (_closed)
+        {
+        }
+        catch (Exception ex)
+        {
+            if (!_closed) MessageBox.Show(this, ex.Message, "TriKey");
+        }
+        finally
+        {
+            SetRimeBusy(false);
+        }
+    }
+
+    private void OnReloadRime(object sender, RoutedEventArgs e) => _ = RunRimeTaskAsync(() => ReloadRimeAsync());
+
+    // Like the user dictionary, the folder choice is persisted immediately.
+    private void OnBrowseRime(object sender, RoutedEventArgs e)
+    {
+        if (_rimeBusy || _closed) return;
+        var dialog = new Microsoft.Win32.OpenFolderDialog();
+        if (dialog.ShowDialog(this) != true || _closed || _rimeBusy) return;
+        _ime.Config.Zh.ExternalDictionaryDir = dialog.FolderName;
+        _ime.SaveConfig();
+        _ = RunRimeTaskAsync(() => ReloadRimeAsync());
+    }
+
+    private async void OnDownloadRime(object sender, RoutedEventArgs e)
+    {
+        if (_rimeBusy || _rimeCts is not null || _closed) return;
+        var cts = _rimeCts = new CancellationTokenSource();
+        try
+        {
+            await RunRimeTaskAsync(async () =>
+            {
+                await RimeIceDownloader.DownloadAsync(cts.Token);
+                if (_closed) return;
+                _ime.Config.Zh.ExternalDictionaryDir = null;   // use the download folder
+                _ime.SaveConfig();
+                await ReloadRimeAsync(cts.Token);
+            });
+        }
+        finally
+        {
+            _rimeCts = null;
+            cts.Dispose();
+        }
     }
 
     private static void Fill<T>(ComboBox box, IEnumerable<T> items, T selected)
@@ -93,6 +174,10 @@ public partial class SettingsWindow : Window
         MacroListLabel.Text = t("vi.macro");
         EditMacrosButton.Content = t("settings.tab.macro");
         ClipboardCheck.Content = t("vi.clipboard");
+        FixBrowserSuggestCheck.Content = t("vi.fixbrowser");
+        DownloadRimeButton.Content = t("zh.dict.download");
+        BrowseRimeButton.Content = t("zh.dict.browse");
+        ReloadRimeButton.Content = t("zh.dict.reload");
         BeepCheck.Content = t("general.beep");
         NotifyCheck.Content = t("general.notify");
         ShowOnStartupCheck.Content = t("general.showonstartup");
@@ -281,6 +366,7 @@ public partial class SettingsWindow : Window
             MessageBox.Show(this, ex.Message, "TriKey");
         }
         c.Vi.UseClipboardForUnicode = ClipboardCheck.IsChecked == true;
+        c.Vi.FixBrowserSuggest = FixBrowserSuggestCheck.IsChecked == true;
         c.BeepOnModeSwitch = BeepCheck.IsChecked == true;
         c.ShowModeNotification = NotifyCheck.IsChecked == true;
         c.ShowSettingsOnStartup = ShowOnStartupCheck.IsChecked == true;
@@ -307,9 +393,8 @@ public partial class SettingsWindow : Window
     {
         _closed = true;
         _ime.ModeChanged -= OnImeModeChanged;
-        _updateCts?.Cancel();
-        _updateCts?.Dispose();
-        _updateCts = null;
+        _updateCts?.Cancel();   // disposed by OnCheckUpdates
+        _rimeCts?.Cancel();     // disposed by OnDownloadRime
     }
 
     private async void OnCheckUpdates(object sender, RoutedEventArgs e)

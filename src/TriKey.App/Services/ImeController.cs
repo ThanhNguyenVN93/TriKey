@@ -3,6 +3,8 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Automation.Text;
 using System.Windows.Interop;
 using System.Windows.Threading;
 using TriKey.App.Native;
@@ -37,6 +39,12 @@ public sealed class ImeController : IDisposable
     private int _beepActive;
     private int _pendingBeepFrequency;
     private string _preedit = "";
+    private IntPtr _suggestWindow;
+    private bool _suggestWindowMatches;
+    private IntPtr _uiaWindow;
+    private Point? _uiaCaret;
+    private int _uiaInFlight;
+    private long _uiaSeq;
 
     public ImeController()
     {
@@ -69,6 +77,7 @@ public sealed class ImeController : IDisposable
     public event Action? ConfigChanged;
     /// <summary>Null hides the candidate window.</summary>
     public event Action<EngineResult?>? CandidatesChanged;
+    public event Action? CaretUpdated;
 
     public string T(string key) => TriKey.Core.Localization.Get(key, Config.Language);
 
@@ -145,6 +154,11 @@ public sealed class ImeController : IDisposable
 
     public void ResetEngines()
     {
+        if (_disposed) return;
+        _suggestWindow = IntPtr.Zero;
+        _uiaWindow = IntPtr.Zero;
+        _uiaCaret = null;
+        Interlocked.Increment(ref _uiaSeq);
         Vietnamese.Reset();
         Chinese.Reset();
         Chinese.SetExpanded(false);
@@ -176,6 +190,10 @@ public sealed class ImeController : IDisposable
 
     public void SendText(string text, int backspaces = 0)
     {
+        // Space + Backspace dismisses inline autocomplete, so the real backspaces hit typed characters.
+        var fixSuggest = backspaces > 0 && Config.Vi.FixBrowserSuggest && Router.CurrentMode == InputMode.VI
+            && ForegroundIsBrowserOrExcel();
+
         if (Config.Vi.UseClipboardForUnicode && Router.CurrentMode == InputMode.VI
             && !Down(VkMenu) && !Down(VkLWin) && !Down(VkRWin))
         {
@@ -184,13 +202,18 @@ public sealed class ImeController : IDisposable
             var body = bodyEnd == text.Length ? text : text[..bodyEnd];
             if (body.Any(c => c > 0x7F) && TrySetClipboardText(body))
             {
-                SendPasteWithBackspaces(backspaces, text.AsSpan(bodyEnd));
+                SendPasteWithBackspaces(backspaces, text.AsSpan(bodyEnd), fixSuggest);
                 return;
             }
         }
 
-        var inputs = new List<INPUT>((backspaces + text.Length) * 2);
+        var canCancelSuggest = fixSuggest && !Down(VkControl) && !Down(VkMenu) && !Down(VkLWin) && !Down(VkRWin);
+        var shift = canCancelSuggest ? HeldShiftKeys() : [];
+        var inputs = new List<INPUT>((shift.Count + backspaces + text.Length + 2) * 2);
+        foreach (var vk in shift) inputs.Add(Key(vk, 0, KEYEVENTF_KEYUP));
+        if (canCancelSuggest) AddSuggestCancel(inputs);
         for (var i = 0; i < backspaces; i++) AddKey(inputs, 0x08, 0, 0);
+        foreach (var vk in shift) inputs.Add(Key(vk, 0, 0));
         foreach (var c in text)
         {
             if (c == '\r') continue;
@@ -199,6 +222,32 @@ public sealed class ImeController : IDisposable
             else AddKey(inputs, 0, c, KEYEVENTF_UNICODE);
         }
         Send(inputs);
+    }
+
+    private bool ForegroundIsBrowserOrExcel()
+    {
+        var window = GetForegroundWindow();
+        if (window == IntPtr.Zero) return false;
+        if (window == _suggestWindow) return _suggestWindowMatches;
+        GetWindowThreadProcessId(window, out var pid);
+        _suggestWindow = window;
+        _suggestWindowMatches = ModeRouter.IsBrowserOrExcelProcess(ProcessName(pid));
+        return _suggestWindowMatches;
+    }
+
+    private static List<ushort> HeldShiftKeys()
+    {
+        var shift = new List<ushort>(2);
+        if (Down(0xA0)) shift.Add(0xA0);
+        if (Down(0xA1)) shift.Add(0xA1);
+        if (shift.Count == 0 && Down(VkShift)) shift.Add(VkShift);
+        return shift;
+    }
+
+    private static void AddSuggestCancel(List<INPUT> inputs)
+    {
+        AddKey(inputs, VkSpace, 0, 0);
+        AddKey(inputs, 0x08, 0, 0);
     }
 
     private static void Send(List<INPUT> inputs)
@@ -367,14 +416,14 @@ public sealed class ImeController : IDisposable
         if (handle != IntPtr.Zero) GlobalFree(handle);
     }
 
-    private static void SendPasteWithBackspaces(int backspaces, ReadOnlySpan<char> trailing)
+    private static void SendPasteWithBackspaces(int backspaces, ReadOnlySpan<char> trailing, bool fixSuggest)
     {
         // A held Shift (typing capitals) would turn Backspace / Ctrl+V into Shift+Backspace / Ctrl+Shift+V.
-        var shift = new[] { 0xA0, 0xA1 }.Where(Down).Select(vk => (ushort)vk).ToList();
-        if (shift.Count == 0 && Down(VkShift)) shift.Add(VkShift);
+        var shift = HeldShiftKeys();
         var ctrl = Down(VkControl);
         var inputs = new List<INPUT>((shift.Count + backspaces + 3 + trailing.Length) * 2);
         foreach (var vk in shift) inputs.Add(Key(vk, 0, KEYEVENTF_KEYUP));
+        if (fixSuggest && !ctrl) AddSuggestCancel(inputs);   // Ctrl+Space would be a shortcut
         for (var i = 0; i < backspaces; i++) AddKey(inputs, 0x08, 0, 0);
         if (!ctrl) inputs.Add(Key(VkControl, 0, 0));
         AddKey(inputs, 0x56, 0, 0);
@@ -601,13 +650,51 @@ public sealed class ImeController : IDisposable
         }
     }
 
-    /// <summary>Screen position (physical pixels) just below the caret.</summary>
-    public static Point GetCaretScreenPoint()
+    /// <summary>UI Automation fallback for apps without a Win32 caret. Slow: never call from the hook.</summary>
+    private static Point? GetAutomationCaretPoint()
+    {
+        try
+        {
+            var element = AutomationElement.FocusedElement;
+            if (element is null || element.Current.ProcessId == Environment.ProcessId
+                || !element.TryGetCurrentPattern(TextPattern.Pattern, out var pattern))
+                return null;
+            var selection = ((TextPattern)pattern).GetSelection();
+            if (selection is null || selection.Length == 0 || selection[0] is null) return null;
+            var rects = selection[0].GetBoundingRectangles();
+            var atStart = false;
+            if (rects is null || rects.Length == 0)
+            {
+                // A collapsed caret has no rectangle; measure the character next to it.
+                var range = selection[0].Clone();
+                range.ExpandToEnclosingUnit(TextUnit.Character);
+                rects = range.GetBoundingRectangles();
+                atStart = true;
+            }
+            if (rects is null || rects.Length == 0) return null;
+            var rect = atStart ? rects[0] : rects[^1];
+            if (rect.IsEmpty || !double.IsFinite(rect.Left) || !double.IsFinite(rect.Right)
+                || !double.IsFinite(rect.Bottom)
+                || (rect.Left == 0 && rect.Top == 0 && rect.Right == 0 && rect.Bottom == 0))
+                return null;
+            return new Point(atStart ? rect.Left : rect.Right, rect.Bottom + 4);
+        }
+        catch (Exception ex)
+        {
+            // Providers in other processes can fail in many ways; fall back to the mouse position.
+            Debug.WriteLine(ex);
+            return null;
+        }
+    }
+
+    /// <summary>Screen position (physical pixels) just below the caret; never blocks the UI/hook thread on UIA.</summary>
+    public Point GetCaretScreenPoint()
     {
         var window = GetForegroundWindow();
+        uint pid = 0;
         if (window != IntPtr.Zero)
         {
-            var thread = GetWindowThreadProcessId(window, out _);
+            var thread = GetWindowThreadProcessId(window, out pid);
             var info = new GUITHREADINFO { cbSize = Marshal.SizeOf<GUITHREADINFO>() };
             if (GetGUIThreadInfo(thread, ref info) && info.hwndCaret != IntPtr.Zero
                 && (info.rcCaret.Left != 0 || info.rcCaret.Top != 0 || info.rcCaret.Right != 0 || info.rcCaret.Bottom != 0))
@@ -616,10 +703,40 @@ public sealed class ImeController : IDisposable
                 if (ClientToScreen(info.hwndCaret, ref point)) return new Point(point.X, point.Y + 4);
             }
         }
+        if (window != IntPtr.Zero && pid != Environment.ProcessId)
+        {
+            RequestAutomationCaretRefresh(window);
+            if (_uiaWindow == window && _uiaCaret is { } cached) return cached;
+        }
         GetCursorPos(out var cursor);
         if (window != IntPtr.Zero && GetWindowRect(window, out var r)
             && (cursor.X < r.Left || cursor.X > r.Right || cursor.Y < r.Top || cursor.Y > r.Bottom))
             return new Point(r.Left + 40, r.Bottom - 120);
         return new Point(cursor.X, cursor.Y + 20);
+    }
+
+    private void RequestAutomationCaretRefresh(IntPtr window)
+    {
+        if (_disposed || Interlocked.CompareExchange(ref _uiaInFlight, 1, 0) != 0) return;
+        var seq = Interlocked.Read(ref _uiaSeq);
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                var point = GetAutomationCaretPoint();
+                if (_disposed || Interlocked.Read(ref _uiaSeq) != seq) return;
+                _dispatcher.BeginInvoke(() =>
+                {
+                    if (_disposed || Interlocked.Read(ref _uiaSeq) != seq) return;
+                    _uiaWindow = window;
+                    _uiaCaret = point;
+                    if (point is not null) CaretUpdated?.Invoke();
+                });
+            }
+            finally
+            {
+                Volatile.Write(ref _uiaInFlight, 0);
+            }
+        });
     }
 }

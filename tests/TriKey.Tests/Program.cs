@@ -74,6 +74,13 @@ string SimulateTyping(IEngine engine, string keys)
     cfg.AppAwareMode = false;
     Assert(!router.OnForegroundAppChanged("WeChat.exe") && router.CurrentMode == InputMode.EN,
         "ModeRouter.AppAware_Disabled");
+    Assert(ModeRouter.IsBrowserOrExcelProcess(@"C:\Program Files\Google\Chrome\Application\chrome.exe")
+           && ModeRouter.IsBrowserOrExcelProcess("msedge")
+           && ModeRouter.IsBrowserOrExcelProcess("EXCEL.EXE")
+           && !ModeRouter.IsBrowserOrExcelProcess("notepad.exe")
+           && !ModeRouter.IsBrowserOrExcelProcess(@"C:\foo\")
+           && !ModeRouter.IsBrowserOrExcelProcess("   "),
+        "ModeRouter.IsBrowserOrExcelProcess");
 }
 
 // 2. VietnameseEngine (Telex, VNI, VIQR, QuickTelex, SpellCheck, AutoRestore, Charsets, Macros)
@@ -241,6 +248,51 @@ string SimulateTyping(IEngine engine, string keys)
         var afterDel = zhSafeUserDb.SetExpanded(false);
         Assert(!afterDel.Candidates.Any(c => c.Text == "你好我们"), "ZH.DP_DeletedSentenceStaysHidden");
         zhSafeUserDb.Reset();
+
+        // ReloadDictionaries loads newly added external .dict.yaml files
+        var countBefore = zhSafeUserDb.DictionaryCount;
+        File.WriteAllText(Path.Combine(extDir, "extra.dict.yaml"), "---\n...\n新词典\txin ci dian\t8888\n");
+        zhSafeUserDb.ReloadDictionaries();
+        foreach (var ch in "xincidian") zhSafeUserDb.ProcessKey(new KeyEvent(0, ch));
+        var reloadedCommit = zhSafeUserDb.ProcessKey(new KeyEvent(0x20, ' '));
+        Assert(zhSafeUserDb.DictionaryCount == countBefore + 1 && reloadedCommit.CommitText == "新词典",
+            "ZH.ReloadDictionaries");
+
+        // ReloadDictionariesAsync loads updates off the caller thread safely
+        File.WriteAllText(Path.Combine(extDir, "extra2.dict.yaml"), "---\n...\n异步词\tyi bu ci\t8888\n");
+        await zhSafeUserDb.ReloadDictionariesAsync();
+        foreach (var ch in "yibuci") zhSafeUserDb.ProcessKey(new KeyEvent(0, ch));
+        var asyncCommit = zhSafeUserDb.ProcessKey(new KeyEvent(0x20, ' '));
+        Assert(zhSafeUserDb.DictionaryCount == countBefore + 2 && asyncCommit.CommitText == "异步词",
+            "ZH.ReloadDictionariesAsync");
+
+        // RimeIceDownloader.ExtractArchive extracts *.dict.yaml safely (including trailing separator) and blocks Zip-Slip
+        var rimeZip = Path.Combine(tempDir, "cn_dicts.zip");
+        using (var z = ZipFile.Open(rimeZip, ZipArchiveMode.Create))
+        {
+            var e1 = z.CreateEntry("cn_dicts/sample.dict.yaml");
+            using (var s = e1.Open()) s.Write("---\n...\n样例\tyang li\t100\n"u8);
+            var e2 = z.CreateEntry("README.md");
+            using (var s = e2.Open()) s.Write("ignore"u8);
+        }
+        var extractTarget = Path.Combine(tempDir, "rime-out");
+        var stageDirWithSep = Path.Combine(tempDir, "rime-stage") + Path.DirectorySeparatorChar;
+        var extractedCount = RimeIceDownloader.ExtractArchive(rimeZip, stageDirWithSep, extractTarget + Path.DirectorySeparatorChar);
+        Assert(extractedCount == 1 && File.Exists(Path.Combine(extractTarget, "sample.dict.yaml"))
+               && !File.Exists(Path.Combine(extractTarget, "README.md")),
+            "ZH.RimeIceDownloader_ExtractValid");
+
+        var rimeSlip = Path.Combine(tempDir, "rime-slip.zip");
+        using (var z = ZipFile.Open(rimeSlip, ZipArchiveMode.Create))
+        {
+            var e = z.CreateEntry("../evil.dict.yaml");
+            using var s = e.Open();
+            s.Write("x"u8);
+        }
+        var rimeSlipBlocked = false;
+        try { RimeIceDownloader.ExtractArchive(rimeSlip, Path.Combine(tempDir, "rime-stage2"), extractTarget); }
+        catch (InvalidDataException) { rimeSlipBlocked = true; }
+        Assert(rimeSlipBlocked, "ZH.RimeIceDownloader_BlockZipSlip");
     }
     finally
     {
