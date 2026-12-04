@@ -26,6 +26,11 @@
                 <StackPanel x:Name="EmojiPanel" Margin="6"/>
             </ScrollViewer>
         </TabItem>
+        <TabItem x:Name="KaomojiTab">
+            <ScrollViewer VerticalScrollBarVisibility="Auto">
+                <StackPanel x:Name="KaomojiPanel" Margin="6"/>
+            </ScrollViewer>
+        </TabItem>
         <TabItem x:Name="SymbolTab">
             <ScrollViewer VerticalScrollBarVisibility="Auto">
                 <StackPanel x:Name="SymbolPanel" Margin="6"/>

@@ -372,7 +372,10 @@ string SimulateTyping(IEngine engine, string keys)
     var allLocalized = Localization.Keys.All(k =>
         Localization.Get(k, "vi") != k && Localization.Get(k, "en") != k);
     Assert(allLocalized && Localization.Keys.Count() >= 35, "Localization.AllKeysBiLingual");
-    Assert(QuickToolsData.Emojis.Count >= 5 && QuickToolsData.SpecialCharacters.Count >= 5, "QuickToolsData.Populated");
+    Assert(QuickToolsData.Emojis.Count >= 5 && QuickToolsData.Kaomojis.Count >= 4 && QuickToolsData.SpecialCharacters.Count >= 5,
+        "QuickToolsData.Populated");
+    Assert(QuickToolsData.Search("kaomoji").Contains("(❁´◡`❁)") && QuickToolsData.Search("shrug").Contains(@"¯\_(ツ)_/¯"),
+        "QuickToolsData.Search_Kaomoji");
     Assert(QuickToolsData.Search("tim").Contains("❤️") && QuickToolsData.Search("tìm").Contains("❤️"),
         "QuickToolsData.Search_DiacriticInsensitive");
     Assert(QuickToolsData.Search("arrow").Contains("→") && QuickToolsData.Search("vnd").Contains("₫"),

@@ -63,6 +63,7 @@ public static class Localization
         ["settings.tab.macro"] = ("2. Gõ tắt & Ứng dụng", "2. Macros & Apps"),
         ["settings.tab.zh"] = ("3. Tiếng Trung (Rime)", "3. Chinese (Rime)"),
         ["tools.emoji"] = ("Emoji", "Emoji"),
+        ["tools.kaomoji"] = ("Kaomoji ;-)", "Kaomoji ;-)"),
         ["tools.symbols"] = ("Ký tự đặc biệt", "Special characters"),
         ["vi.fixbrowser"] = ("Sửa lỗi gợi ý trên trình duyệt/Excel", "Fix browser/Excel autocomplete"),
         ["zh.dict.download"] = ("Tải rime-ice", "Download rime-ice"),
