@@ -1,7 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net10.0-windows</TargetFramework>
+    <TargetFramework>net48</TargetFramework>
+    <LangVersion>latest</LangVersion>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <UseWPF>true</UseWPF>
@@ -13,12 +14,18 @@
     <Authors>ThanhNguyenVN93</Authors>
     <Company>ThanhNguyenVN93</Company>
     <Copyright>ThanhNguyenVN93 © 2026</Copyright>
-    <Description>TriKey — 3-in-1 Multilingual Input Method Editor (Vietnamese, Chinese, English) for Windows 10/11.</Description>
+    <Description>TriKey — 3-in-1 Multilingual Input Method Editor (Vietnamese, Chinese, English) for Windows 7 SP1–11 (.NET Framework 4.8).</Description>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <ApplicationIcon>Assets\trikey.ico</ApplicationIcon>
     <!-- "owner/repository" on GitHub used by "Check for updates"; empty disables it. -->
     <UpdateRepository>ThanhNguyenVN93/frm_trikey</UpdateRepository>
   </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="System.Net.Http" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="..\TriKey.Core\Net48Polyfills.cs" Link="Net48Polyfills.cs" />
+  </ItemGroup>
   <ItemGroup>
     <Resource Include="Assets\trikey.ico" />
   </ItemGroup>

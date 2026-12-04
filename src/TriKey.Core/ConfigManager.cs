@@ -64,6 +64,6 @@ public sealed class ConfigManager
         if (dir is not null) Directory.CreateDirectory(dir);
         var temp = ConfigPath + ".tmp";
         File.WriteAllText(temp, JsonSerializer.Serialize(config, Json));
-        File.Move(temp, ConfigPath, overwrite: true);
+        Compat.MoveOverwrite(temp, ConfigPath);
     }
 }

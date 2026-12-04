@@ -90,11 +90,11 @@ public sealed class VietnameseEngine : IEngine
 
     private bool IsWordChar(char c, bool englishOnly)
     {
-        if (char.IsAsciiLetter(c)) return true;
-        if (englishOnly) return char.IsAsciiDigit(c);
+        if (Compat.IsAsciiLetter(c)) return true;
+        if (englishOnly) return Compat.IsAsciiDigit(c);
         return _settings.InputMethod switch
         {
-            ViInputMethod.VNI => char.IsAsciiDigit(c) && _letters.Count > 0,
+            ViInputMethod.VNI => Compat.IsAsciiDigit(c) && _letters.Count > 0,
             // VIQR punctuation only counts as a mark when it can apply to the current word.
             ViInputMethod.VIQR => _letters.Count > 0 && !_locked &&
                 ("'`?~.".Contains(c) ? _letters.Any(IsVowel)

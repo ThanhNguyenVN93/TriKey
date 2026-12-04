@@ -24,7 +24,7 @@ public sealed class ModeRouter
     private static string? NormalizeExeName(string? name)
     {
         if (string.IsNullOrWhiteSpace(name)) return null;
-        var trimmed = name.Trim();
+        var trimmed = name!.Trim();
         var file = trimmed[(trimmed.LastIndexOfAny(['\\', '/']) + 1)..];
         if (file.Length == 0) return null;
         if (!file.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) file += ".exe";

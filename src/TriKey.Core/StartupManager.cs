@@ -58,7 +58,7 @@ public static class StartupManager
 
         try
         {
-            writeRegistry(exePath);
+            writeRegistry(exePath!);
             // Avoid launching twice if a fallback shortcut existed previously.
             try { deleteShortcut(); }
             catch (Exception ex) when (IsAccessOrIo(ex)) { }
@@ -71,7 +71,7 @@ public static class StartupManager
             catch (Exception ex) when (IsAccessOrIo(ex)) { }
 
             if (!string.IsNullOrWhiteSpace(existingReg)
-                && !string.Equals(existingReg.Trim('"'), exePath, StringComparison.OrdinalIgnoreCase))
+                && !string.Equals(existingReg!.Trim('"'), exePath, StringComparison.OrdinalIgnoreCase))
             {
                 try { deleteRegistry(); }
                 catch (Exception delEx) when (IsAccessOrIo(delEx))
@@ -84,7 +84,7 @@ public static class StartupManager
 
             try
             {
-                writeShortcut(exePath);
+                writeShortcut(exePath!);
                 return StartupMethod.StartupFolder;
             }
             catch (Exception lnkEx)

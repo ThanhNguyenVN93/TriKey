@@ -33,7 +33,7 @@ public partial class SettingsWindow : Window
         ApplyExpanded();
 
         _initialMode = ime.Router.CurrentMode;
-        Fill(ModeBox, Enum.GetValues<InputMode>(), _initialMode);
+        Fill(ModeBox, Compat.GetEnumValues<InputMode>(), _initialMode);
         _ime.ModeChanged += OnImeModeChanged;
         ClipboardCheck.IsChecked = c.Vi.UseClipboardForUnicode;
         ClipboardCheck.ToolTip = ime.Config.Language == "en"
@@ -45,10 +45,10 @@ public partial class SettingsWindow : Window
         Fill(HotkeyBox, ["Ctrl+Space", "Ctrl+Shift", "Alt+Z"], c.Hotkey);
         Fill(LanguageBox, ["vi", "en"], c.Language);
         Fill(QuickHotkeyBox, ["Ctrl+.", "Ctrl+Alt+E", "Alt+E", "Off"], c.QuickToolsHotkey);
-        Fill(RuleModeBox, Enum.GetValues<InputMode>(), InputMode.EN);
-        Fill(CharsetBox, Enum.GetValues<ViCharset>(), c.Vi.Charset);
-        Fill(MethodBox, Enum.GetValues<ViInputMethod>(), c.Vi.InputMethod);
-        Fill(PageSizeBox, [5, 6, 7, 8, 9], Math.Clamp(c.Zh.PageSize, 5, 9));
+        Fill(RuleModeBox, Compat.GetEnumValues<InputMode>(), InputMode.EN);
+        Fill(CharsetBox, Compat.GetEnumValues<ViCharset>(), c.Vi.Charset);
+        Fill(MethodBox, Compat.GetEnumValues<ViInputMethod>(), c.Vi.InputMethod);
+        Fill(PageSizeBox, [5, 6, 7, 8, 9], Compat.Clamp(c.Zh.PageSize, 5, 9));
         var startupMethod = ime.GetStartupMethod();
         StartupCheck.IsChecked = startupMethod != StartupMethod.Disabled;
         StartupCheck.ToolTip = startupMethod switch
@@ -124,9 +124,9 @@ public partial class SettingsWindow : Window
     private void OnBrowseRime(object sender, RoutedEventArgs e)
     {
         if (_rimeBusy || _closed) return;
-        var dialog = new Microsoft.Win32.OpenFolderDialog();
-        if (dialog.ShowDialog(this) != true || _closed || _rimeBusy) return;
-        _ime.Config.Zh.ExternalDictionaryDir = dialog.FolderName;
+        using var dialog = new System.Windows.Forms.FolderBrowserDialog();
+        if (dialog.ShowDialog() != System.Windows.Forms.DialogResult.OK || _closed || _rimeBusy) return;
+        _ime.Config.Zh.ExternalDictionaryDir = dialog.SelectedPath;
         _ime.SaveConfig();
         _ = RunRimeTaskAsync(() => ReloadRimeAsync());
     }
@@ -225,7 +225,7 @@ public partial class SettingsWindow : Window
     private void UpdateExpandedHeight()
     {
         if (!_ime.Config.SettingsExpanded) return;
-        Tabs.Height = Math.Clamp(GetWorkArea().Height - 280, 240, 430);
+        Tabs.Height = Compat.Clamp(GetWorkArea().Height - 280, 240, 430);
     }
 
     private Rect GetWorkArea()
@@ -245,8 +245,8 @@ public partial class SettingsWindow : Window
     private void ClampToWorkArea()
     {
         var area = GetWorkArea();
-        Left = Math.Clamp(Left, area.Left, Math.Max(area.Left, area.Right - ActualWidth));
-        Top = Math.Clamp(Top, area.Top, Math.Max(area.Top, area.Bottom - ActualHeight));
+        Left = Compat.Clamp(Left, area.Left, Math.Max(area.Left, area.Right - ActualWidth));
+        Top = Compat.Clamp(Top, area.Top, Math.Max(area.Top, area.Bottom - ActualHeight));
     }
 
     // Persisted immediately, so the layout is remembered even after Cancel.
@@ -444,7 +444,7 @@ public partial class SettingsWindow : Window
             if (MessageBox.Show(this, $"{_ime.T("update.available")}: {release.Version}", "TriKey",
                     MessageBoxButton.OKCancel) != MessageBoxResult.OK || _closed) return;
 
-            var processPath = Environment.ProcessPath;
+            var processPath = Compat.GetProcessPath();
             if (string.IsNullOrEmpty(processPath)
                 || !string.Equals(Path.GetFileName(processPath), UpdateService.ExeName, StringComparison.OrdinalIgnoreCase))
             {
@@ -457,7 +457,7 @@ public partial class SettingsWindow : Window
             staging = Path.Combine(Path.GetTempPath(), "TriKey-update-" + Guid.NewGuid().ToString("N"));
             var staged = await service.DownloadAsync(release, staging, cts.Token);
             if (_closed) return;
-            UpdateService.ApplyStagedUpdate(staged, processPath);
+            UpdateService.ApplyStagedUpdate(staged, processPath!);
             _updateAppliedPendingRestart = true;
             MessageBox.Show(this, _ime.Config.Language == "en"
                 ? "Updated. Restart TriKey to use the new version."

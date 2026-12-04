@@ -22,7 +22,7 @@ internal static class StartupService
 
     public static StartupMethod SetEnabled(bool enabled)
     {
-        var exePath = StartupManager.ResolveExecutablePath(Environment.ProcessPath, AppContext.BaseDirectory);
+        var exePath = StartupManager.ResolveExecutablePath(Compat.GetProcessPath(), AppContext.BaseDirectory);
         return StartupManager.SetEnabled(
             enabled,
             exePath,

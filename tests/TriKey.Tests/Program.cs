@@ -1,4 +1,5 @@
 ﻿using System.IO.Compression;
+using System.Net.Http;
 using System.Security.Cryptography;
 using System.Text;
 using TriKey.Core;
@@ -271,9 +272,9 @@ string SimulateTyping(IEngine engine, string keys)
         using (var z = ZipFile.Open(rimeZip, ZipArchiveMode.Create))
         {
             var e1 = z.CreateEntry("cn_dicts/sample.dict.yaml");
-            using (var s = e1.Open()) s.Write("---\n...\n样例\tyang li\t100\n"u8);
+            using (var s = e1.Open()) { var b = Encoding.UTF8.GetBytes("---\n...\n样例\tyang li\t100\n"); s.Write(b, 0, b.Length); }
             var e2 = z.CreateEntry("README.md");
-            using (var s = e2.Open()) s.Write("ignore"u8);
+            using (var s = e2.Open()) { var b = Encoding.UTF8.GetBytes("ignore"); s.Write(b, 0, b.Length); }
         }
         var extractTarget = Path.Combine(tempDir, "rime-out");
         var stageDirWithSep = Path.Combine(tempDir, "rime-stage") + Path.DirectorySeparatorChar;
@@ -287,7 +288,8 @@ string SimulateTyping(IEngine engine, string keys)
         {
             var e = z.CreateEntry("../evil.dict.yaml");
             using var s = e.Open();
-            s.Write("x"u8);
+            var b = Encoding.UTF8.GetBytes("x");
+            s.Write(b, 0, b.Length);
         }
         var rimeSlipBlocked = false;
         try { RimeIceDownloader.ExtractArchive(rimeSlip, Path.Combine(tempDir, "rime-stage2"), extractTarget); }
@@ -431,10 +433,11 @@ string SimulateTyping(IEngine engine, string keys)
         {
             var entry = zip.CreateEntry("TriKey.exe");
             using var s = entry.Open();
-            s.Write(Encoding.UTF8.GetBytes("FAKE-EXE-CONTENT"));
+            var b = Encoding.UTF8.GetBytes("FAKE-EXE-CONTENT");
+            s.Write(b, 0, b.Length);
         }
 
-        var hash = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(goodZip))).ToLowerInvariant();
+        var hash = Compat.Sha256Hex(File.ReadAllBytes(goodZip)).ToLowerInvariant();
         var sums = $"{hash}  TriKey-v1.2.0-win-x64.zip\n";
         Assert(UpdateService.VerifySha256(goodZip, sums, "TriKey-v1.2.0-win-x64.zip"), "Update.VerifySha256_Match");
         Assert(!UpdateService.VerifySha256(goodZip, "0000  TriKey-v1.2.0-win-x64.zip", "TriKey-v1.2.0-win-x64.zip"), "Update.VerifySha256_Mismatch");
@@ -448,7 +451,8 @@ string SimulateTyping(IEngine engine, string keys)
         {
             var entry = zip.CreateEntry("../evil.exe");
             using var s = entry.Open();
-            s.Write("x"u8);
+            var b = Encoding.UTF8.GetBytes("x");
+            s.Write(b, 0, b.Length);
         }
         var slipBlocked = false;
         try { UpdateService.ExtractExe(slipZip, extractDir); }
@@ -560,7 +564,7 @@ sealed class RedirectingHandler(Uri finalUri) : HttpMessageHandler
         return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK)
         {
             RequestMessage = request,
-            Content = new ByteArrayContent("evil"u8.ToArray()),
+            Content = new ByteArrayContent(Encoding.UTF8.GetBytes("evil")),
         });
     }
 }

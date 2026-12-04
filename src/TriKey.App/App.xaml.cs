@@ -62,7 +62,7 @@ public partial class App : Application
 
     private static void CleanupOldExecutable()
     {
-        var processPath = Environment.ProcessPath;
+        var processPath = Compat.GetProcessPath();
         if (string.IsNullOrEmpty(processPath)) return;
         var oldPath = processPath + ".old";
         try { if (File.Exists(oldPath)) File.Delete(oldPath); }
@@ -71,7 +71,7 @@ public partial class App : Application
 
     private void CreateTray()
     {
-        foreach (var mode in Enum.GetValues<InputMode>())
+        foreach (var mode in Compat.GetEnumValues<InputMode>())
             _modeIcons[mode] = CreateModeIcon(mode);
         _tray = new Forms.NotifyIcon
         {
@@ -128,7 +128,7 @@ public partial class App : Application
     private void BuildTrayMenu()
     {
         var menu = new Forms.ContextMenuStrip();
-        foreach (var mode in Enum.GetValues<InputMode>())
+        foreach (var mode in Compat.GetEnumValues<InputMode>())
             menu.Items.Add(mode.ToString(), null, (_, _) => _ime!.Router.SetMode(mode)).Tag = mode;
         menu.Items.Add(new Forms.ToolStripSeparator());
         var hotkey = _ime!.Config.QuickToolsHotkey;

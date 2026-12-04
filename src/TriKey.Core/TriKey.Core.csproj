@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <TargetFramework>net10.0</TargetFramework>
+    <TargetFramework>net48</TargetFramework>
+    <LangVersion>latest</LangVersion>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <RootNamespace>TriKey.Core</RootNamespace>
@@ -13,6 +14,14 @@
     <Description>Core IME engines (Vietnamese OpenKey-compatible, Chinese Rime/rime-ice, Mode Router, Config, Updater) for TriKey.</Description>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
   </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="System.IO.Compression" />
+    <Reference Include="System.IO.Compression.FileSystem" />
+    <Reference Include="System.Net.Http" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="System.Text.Json" Version="6.0.0" />
+  </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Include="Data\rime_ice_builtin.tsv" />
     <EmbeddedResource Include="Data\opencc_s2t.tsv" />

@@ -1,5 +1,6 @@
 using System.IO.Compression;
 using System.Net;
+using System.Net.Http;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -17,14 +18,19 @@ public sealed class UpdateService
     private const int MaxMetadataBytes = 1024 * 1024;
     private const int MaxRedirects = 5;
 
-    private static readonly HttpClient DefaultHttp = new(new SocketsHttpHandler
+    private static readonly HttpClient DefaultHttp = CreateDefaultHttpClient();
+
+    private static HttpClient CreateDefaultHttpClient()
     {
-        AllowAutoRedirect = false,
-        PooledConnectionLifetime = TimeSpan.FromMinutes(2),
-    })
-    {
-        Timeout = TimeSpan.FromSeconds(100),
-    };
+        Compat.EnsureTls12();
+        return new HttpClient(new HttpClientHandler
+        {
+            AllowAutoRedirect = false,
+        })
+        {
+            Timeout = TimeSpan.FromSeconds(100),
+        };
+    }
 
     private readonly HttpClient _http;
     private readonly bool _customHttp;
@@ -47,7 +53,7 @@ public sealed class UpdateService
     public static Version? ParseVersion(string? text)
     {
         if (string.IsNullOrWhiteSpace(text)) return null;
-        var match = Regex.Match(text.Trim(), @"^[vV]?(\d{1,9})\.(\d{1,9})(?:\.(\d{1,9}))?(?:\+[0-9A-Za-z.-]+)?$");
+        var match = Regex.Match(text!.Trim(), @"^[vV]?(\d{1,9})\.(\d{1,9})(?:\.(\d{1,9}))?(?:\+[0-9A-Za-z.-]+)?$");
         if (!match.Success) return null;
         return new Version(int.Parse(match.Groups[1].Value), int.Parse(match.Groups[2].Value),
             match.Groups[3].Success ? int.Parse(match.Groups[3].Value) : 0);
@@ -139,7 +145,7 @@ public sealed class UpdateService
                 || parts[1].Trim().TrimStart('*') != fileName)
                 continue;
             using var stream = File.OpenRead(filePath);
-            return string.Equals(System.Convert.ToHexString(SHA256.HashData(stream)), parts[0],
+            return string.Equals(Compat.Sha256Hex(stream), parts[0],
                 StringComparison.OrdinalIgnoreCase);
         }
         return false;
@@ -237,7 +243,7 @@ public sealed class UpdateService
         {
             await DownloadFileAsync(release.ZipUrl, zipPath, MaxZipBytes, token).ConfigureAwait(false);
             await DownloadFileAsync(release.ChecksumsUrl, sumsPath, MaxMetadataBytes, token).ConfigureAwait(false);
-            var sums = await File.ReadAllTextAsync(sumsPath, token).ConfigureAwait(false);
+            var sums = File.ReadAllText(sumsPath);
             if (!VerifySha256(zipPath, sums, release.ZipName)) throw new InvalidDataException("SHA-256 mismatch.");
             return ExtractExe(zipPath, stagingDir);
         }
@@ -256,18 +262,18 @@ public sealed class UpdateService
         response.EnsureSuccessStatusCode();
         try
         {
-            await using var source = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
-            await using var output = File.Create(path);
+            using var source = await response.Content.ReadAsStreamAsync().ConfigureAwait(false);
+            using var output = File.Create(path);
             var buffer = new byte[81920];
             long total = 0;
             using var readCts = CancellationTokenSource.CreateLinkedTokenSource(token);
             while (true)
             {
                 readCts.CancelAfter(TimeSpan.FromSeconds(30));
-                var read = await source.ReadAsync(buffer, readCts.Token).ConfigureAwait(false);
+                var read = await source.ReadAsync(buffer, 0, buffer.Length, readCts.Token).ConfigureAwait(false);
                 if (read == 0) break;
                 if ((total += read) > maxBytes) throw new InvalidDataException("Download exceeds the size limit.");
-                await output.WriteAsync(buffer.AsMemory(0, read), readCts.Token).ConfigureAwait(false);
+                await output.WriteAsync(buffer, 0, read, readCts.Token).ConfigureAwait(false);
             }
         }
         catch
@@ -310,15 +316,15 @@ public sealed class UpdateService
 
     private static bool IsRedirect(HttpStatusCode status) => status is HttpStatusCode.MovedPermanently
         or HttpStatusCode.Found or HttpStatusCode.SeeOther
-        or HttpStatusCode.TemporaryRedirect or HttpStatusCode.PermanentRedirect;
+        or HttpStatusCode.TemporaryRedirect or (HttpStatusCode)308;
 
     private static async Task<string> ReadBoundedStringAsync(HttpContent content, int maxBytes, CancellationToken token)
     {
-        await using var stream = await content.ReadAsStreamAsync(token).ConfigureAwait(false);
+        using var stream = await content.ReadAsStreamAsync().ConfigureAwait(false);
         using var ms = new MemoryStream();
         var buffer = new byte[16384];
         int total = 0, read;
-        while ((read = await stream.ReadAsync(buffer, token).ConfigureAwait(false)) > 0)
+        while ((read = await stream.ReadAsync(buffer, 0, buffer.Length, token).ConfigureAwait(false)) > 0)
         {
             if ((total += read) > maxBytes) throw new InvalidDataException("Metadata exceeds the size limit.");
             ms.Write(buffer, 0, read);
