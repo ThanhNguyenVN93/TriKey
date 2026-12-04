@@ -574,46 +574,10 @@ public sealed class VietnameseEngine : IEngine
         return final is not ("c" or "ch" or "k" or "p" or "t") || _tone is 0 or 1 or 5;
     }
 
-    // ---- output charsets ----
-
-    private const string Toned = "àảãáạăằẳẵắặâầẩẫấậđèẻẽéẹêềểễếệìỉĩíịòỏõóọôồổỗốộơờởỡớợùủũúụưừửữứựỳỷỹýỵ";
-
-    private static readonly int[] TcvnCodes =
-    [
-        0xB5, 0xB6, 0xB7, 0xB8, 0xB9, 0xA8, 0xBB, 0xBC, 0xBD, 0xBE, 0xC6, 0xA9, 0xC7, 0xC8, 0xC9, 0xCA, 0xCB, 0xAE,
-        0xCC, 0xCE, 0xCF, 0xD0, 0xD1, 0xAA, 0xD2, 0xD3, 0xD4, 0xD5, 0xD6, 0xD7, 0xD8, 0xDC, 0xDD, 0xDE,
-        0xDF, 0xE1, 0xE2, 0xE3, 0xE4, 0xAB, 0xE5, 0xE6, 0xE7, 0xE8, 0xE9, 0xAC, 0xEA, 0xEB, 0xEC, 0xED, 0xEE,
-        0xEF, 0xF1, 0xF2, 0xF3, 0xF4, 0xAD, 0xF5, 0xF6, 0xF7, 0xF8, 0xF9, 0xFA, 0xFB, 0xFC, 0xFD, 0xFE,
-    ];
-
-    private static readonly string[] VniCodes =
-    [
-        "aø", "aû", "aõ", "aù", "aï", "aê", "aè", "aú", "aü", "aé", "aë", "aâ", "aà", "aå", "aã", "aá", "aä", "ñ",
-        "eø", "eû", "eõ", "eù", "eï", "eâ", "eà", "eå", "eã", "eá", "eä", "ì", "æ", "ó", "í", "ò",
-        "oø", "oû", "oõ", "où", "oï", "oâ", "oà", "oå", "oã", "oá", "oä", "ô", "ôø", "ôû", "ôõ", "ôù", "ôï",
-        "uø", "uû", "uõ", "uù", "uï", "ö", "öø", "öû", "öõ", "öù", "öï", "yø", "yû", "yõ", "yù", "î",
-    ];
-
     private string Encode(string text) => _settings.Charset switch
     {
-        ViCharset.TCVN3 => string.Concat(text.Select(EncodeTcvn)),
-        ViCharset.VNIWindows => string.Concat(text.Select(EncodeVni)),
+        ViCharset.TCVN3 => TextConverter.UnicodeToTcvn(text),
+        ViCharset.VNIWindows => TextConverter.UnicodeToVni(text),
         _ => text,
     };
-
-    private static string EncodeTcvn(char c)
-    {
-        var upperCode = c switch { 'Ă' => 0xA1, 'Â' => 0xA2, 'Ê' => 0xA3, 'Ô' => 0xA4, 'Ơ' => 0xA5, 'Ư' => 0xA6, 'Đ' => 0xA7, _ => 0 };
-        if (upperCode != 0) return ((char)upperCode).ToString();
-        var i = Toned.IndexOf(char.ToLowerInvariant(c));
-        // Toned capitals share the lowercase code; TCVN3 relies on an uppercase ".VnH" font.
-        return i < 0 ? c.ToString() : ((char)TcvnCodes[i]).ToString();
-    }
-
-    private static string EncodeVni(char c)
-    {
-        var i = Toned.IndexOf(char.ToLowerInvariant(c));
-        if (i < 0) return c.ToString();
-        return char.IsUpper(c) ? VniCodes[i].ToUpperInvariant() : VniCodes[i];
-    }
 }

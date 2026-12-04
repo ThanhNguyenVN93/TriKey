@@ -22,6 +22,7 @@ public partial class App : Application
     private QuickToolsWindow? _quickTools;
     private SetupWizardWindow? _wizard;
     private DispatcherTimer? _notifyTimer;
+    private Drawing.Font? _boldMenuFont;
     private readonly Dictionary<InputMode, Drawing.Icon> _modeIcons = [];
 
     protected override void OnStartup(StartupEventArgs e)
@@ -125,20 +126,79 @@ public partial class App : Application
         }
     }
 
+    private void ApplyTrayChange(Action update) => Dispatcher.BeginInvoke(new Action(() =>
+    {
+        if (_ime is null) return;
+        update();
+        _ime.ResetEngines();
+        _ime.SaveConfig();
+    }));
+
     private void BuildTrayMenu()
     {
         var menu = new Forms.ContextMenuStrip();
         foreach (var mode in Enum.GetValues<InputMode>())
             menu.Items.Add(mode.ToString(), null, (_, _) => _ime!.Router.SetMode(mode)).Tag = mode;
         menu.Items.Add(new Forms.ToolStripSeparator());
+
         var hotkey = _ime!.Config.QuickToolsHotkey;
         var quickTools = hotkey == "Off" ? _ime.T("menu.quicktools") : $"{_ime.T("menu.quicktools")} ({hotkey})";
         menu.Items.Add(quickTools, null, (_, _) => ShowQuickTools());
-        menu.Items.Add(_ime.T("menu.settings"), null, (_, _) => ShowSettings());
+        menu.Items.Add(_ime.T("menu.converter"), null, (_, _) => ShowQuickTools(QuickToolsTab.Converter));
+        menu.Items.Add(new Forms.ToolStripSeparator());
+
+        menu.Items.Add(new Forms.ToolStripMenuItem(_ime.T("vi.spellcheck"), null,
+            (_, _) => ApplyTrayChange(() => _ime.Config.Vi.SpellCheck = !_ime.Config.Vi.SpellCheck))
+        { Checked = _ime.Config.Vi.SpellCheck });
+        menu.Items.Add(new Forms.ToolStripMenuItem(_ime.T("vi.macro"), null,
+            (_, _) => ApplyTrayChange(() => _ime.Config.Vi.MacroEnabled = !_ime.Config.Vi.MacroEnabled))
+        { Checked = _ime.Config.Vi.MacroEnabled });
+        menu.Items.Add(_ime.T("menu.macros.edit"), null, (_, _) => { ShowSettings(); _settings?.OpenMacrosTab(); });
+
+        var methodMenu = new Forms.ToolStripMenuItem(_ime.T("vi.method"));
+        foreach (var method in Enum.GetValues<ViInputMethod>())
+        {
+            var m = method;
+            methodMenu.DropDownItems.Add(new Forms.ToolStripMenuItem(m.ToString(), null,
+                (_, _) => ApplyTrayChange(() => _ime.Config.Vi.InputMethod = m))
+            { Checked = _ime.Config.Vi.InputMethod == m });
+        }
+        menu.Items.Add(methodMenu);
+
+        var charsetMenu = new Forms.ToolStripMenuItem(_ime.T("vi.charset"));
+        foreach (var (cs, label) in new[]
+        {
+            (ViCharset.Unicode, _ime.T("vi.charset") == "Bảng mã" ? "Unicode dựng sẵn" : "Unicode"),
+            (ViCharset.TCVN3, "TCVN3 (ABC)"),
+            (ViCharset.VNIWindows, "VNI Windows"),
+        })
+        {
+            var c = cs;
+            charsetMenu.DropDownItems.Add(new Forms.ToolStripMenuItem(label, null,
+                (_, _) => ApplyTrayChange(() => _ime.Config.Vi.Charset = c))
+            { Checked = _ime.Config.Vi.Charset == c });
+        }
+        menu.Items.Add(charsetMenu);
+
+        var zhMenu = new Forms.ToolStripMenuItem(_ime.T("settings.chinese"));
+        zhMenu.DropDownItems.Add(new Forms.ToolStripMenuItem(_ime.T("zh.traditional"), null,
+            (_, _) => ApplyTrayChange(() => _ime.Config.Zh.Traditional = !_ime.Config.Zh.Traditional))
+        { Checked = _ime.Config.Zh.Traditional });
+        zhMenu.DropDownItems.Add(new Forms.ToolStripMenuItem(_ime.T("zh.punctuation"), null,
+            (_, _) => ApplyTrayChange(() => _ime.Config.Zh.ZhPunctuation = !_ime.Config.Zh.ZhPunctuation))
+        { Checked = _ime.Config.Zh.ZhPunctuation });
+        menu.Items.Add(zhMenu);
+
+        menu.Items.Add(new Forms.ToolStripSeparator());
+        _boldMenuFont ??= new Drawing.Font(menu.Font, Drawing.FontStyle.Bold);
+        menu.Items.Add(new Forms.ToolStripMenuItem($"{_ime.T("menu.settings")} ({_ime.Config.Hotkey})", null,
+            (_, _) => ShowSettings()) { Font = _boldMenuFont });
+        menu.Items.Add(_ime.T("menu.guide"), null, (_, _) => ShowQuickTools(QuickToolsTab.Guide));
         menu.Items.Add(_ime.T("wizard.title"), null, (_, _) => ShowWizard());
         menu.Items.Add(_ime.T("update.check"), null, (_, _) => { ShowSettings(); _settings?.CheckUpdatesFromTray(); });
         menu.Items.Add(new Forms.ToolStripSeparator());
         menu.Items.Add(_ime.T("menu.exit"), null, (_, _) => Shutdown());
+
         var old = _tray!.ContextMenuStrip;
         _tray.ContextMenuStrip = menu;
         old?.Dispose();
@@ -200,7 +260,9 @@ public partial class App : Application
         else _quickTools.Close();
     }
 
-    private void ShowQuickTools()
+    private void ShowQuickTools() => ShowQuickTools(null);
+
+    private void ShowQuickTools(QuickToolsTab? tab)
     {
         if (_quickTools is null)
         {
@@ -208,6 +270,7 @@ public partial class App : Application
             _quickTools.Closed += (_, _) => _quickTools = null;
             _quickTools.Show();
         }
+        if (tab is { } target) _quickTools.SelectTab(target);
         _quickTools.Activate();
     }
 
@@ -235,6 +298,8 @@ public partial class App : Application
         }
         foreach (var icon in _modeIcons.Values) icon.Dispose();
         _modeIcons.Clear();
+        _boldMenuFont?.Dispose();
+        _boldMenuFont = null;
         _mutex?.ReleaseMutex();
         _mutex?.Dispose();
         base.OnExit(e);

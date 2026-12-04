@@ -32,8 +32,8 @@ public sealed class ChineseEngine : IEngine
     private readonly Lock _sync = new();
     private readonly ZhSettings _settings;
     private readonly string? _userDbPath;
-    private readonly Dictionary<char, char> _s2t = [];
-    private readonly Dictionary<string, string> _s2tPhrases = new(StringComparer.Ordinal);
+    private readonly IReadOnlyDictionary<char, char> _s2t;
+    private readonly IReadOnlyDictionary<string, string> _s2tPhrases;
     private readonly Dictionary<string, UserEntry> _user = new(StringComparer.Ordinal);
     private Lexicon _lexicon;
     private long _reloadSeq;
@@ -50,7 +50,7 @@ public sealed class ChineseEngine : IEngine
     {
         _settings = settings;
         _userDbPath = userDbPath;
-        LoadS2T();
+        (_s2t, _s2tPhrases) = TextConverter.GetS2TMaps();
         _lexicon = BuildLexicon(settings.ExternalDictionaryDir);
         LoadUserDb();
     }
@@ -94,7 +94,7 @@ public sealed class ChineseEngine : IEngine
     {
         var all = new List<Entry>();
         var seen = new HashSet<(string, string)>();
-        foreach (var line in ReadResource("rime_ice_builtin.tsv")) AddLine(line, all, seen);
+        foreach (var line in TextConverter.ReadResourceLines("rime_ice_builtin.tsv")) AddLine(line, all, seen);
 
         if (string.IsNullOrWhiteSpace(extDir))
         {
@@ -514,28 +514,6 @@ public sealed class ChineseEngine : IEngine
     {
         if (!map.TryGetValue(key, out var list)) map[key] = list = [];
         list.Add(e);
-    }
-
-    private static IEnumerable<string> ReadResource(string fileName)
-    {
-        var assembly = Assembly.GetExecutingAssembly();
-        var name = assembly.GetManifestResourceNames().Single(n => n.EndsWith(fileName, StringComparison.Ordinal));
-        using var reader = new StreamReader(assembly.GetManifestResourceStream(name)!, Encoding.UTF8);
-        while (reader.ReadLine() is { } line) yield return line;
-    }
-
-    private void LoadS2T()
-    {
-        foreach (var line in ReadResource("opencc_s2t.tsv"))
-        {
-            if (line.StartsWith('#')) continue;
-            var parts = line.Split('\t');
-            if (parts.Length < 2) continue;
-            if (parts[0].Length == 1 && parts[1].Length >= 1)
-                _s2t[parts[0][0]] = parts[1][0];
-            else if (parts[0].Length > 1 && parts[1].Length > 0)
-                _s2tPhrases[parts[0]] = parts[1];
-        }
     }
 
     private static void LoadExternal(string? dir, List<Entry> all, HashSet<(string, string)> seen, CancellationToken token)
