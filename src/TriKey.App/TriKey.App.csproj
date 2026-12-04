@@ -8,10 +8,16 @@
     <UseWindowsForms>true</UseWindowsForms>
     <RootNamespace>TriKey.App</RootNamespace>
     <AssemblyName>TriKey</AssemblyName>
+    <Product>TriKey</Product>
     <Version>1.0.0</Version>
+    <Authors>ThanhNguyenVN93</Authors>
+    <Company>ThanhNguyenVN93</Company>
+    <Copyright>ThanhNguyenVN93 © 2026</Copyright>
+    <Description>TriKey — 3-in-1 Multilingual Input Method Editor (Vietnamese, Chinese, English) for Windows 10/11.</Description>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <ApplicationIcon>Assets\trikey.ico</ApplicationIcon>
     <!-- "owner/repository" on GitHub used by "Check for updates"; empty disables it. -->
-    <UpdateRepository></UpdateRepository>
+    <UpdateRepository>ThanhNguyenVN93/frm_trikey</UpdateRepository>
   </PropertyGroup>
   <ItemGroup>
     <Resource Include="Assets\trikey.ico" />

@@ -5,6 +5,13 @@
     <Nullable>enable</Nullable>
     <RootNamespace>TriKey.Core</RootNamespace>
     <AssemblyName>TriKey.Core</AssemblyName>
+    <Product>TriKey</Product>
+    <Version>1.0.0</Version>
+    <Authors>ThanhNguyenVN93</Authors>
+    <Company>ThanhNguyenVN93</Company>
+    <Copyright>ThanhNguyenVN93 © 2026</Copyright>
+    <Description>Core IME engines (Vietnamese OpenKey-compatible, Chinese Rime/rime-ice, Mode Router, Config, Updater) for TriKey.</Description>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
   </PropertyGroup>
   <ItemGroup>
     <EmbeddedResource Include="Data\rime_ice_builtin.tsv" />
