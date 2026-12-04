@@ -51,7 +51,9 @@ public partial class QuickToolsWindow : Window
     private int _strokeVersion;
 
     private static readonly FontFamily EmojiFont = new("Segoe UI Emoji, Segoe UI Symbol, Segoe UI");
+    private static readonly FontFamily KaomojiFont = new("Segoe UI Symbol, Segoe UI, Microsoft YaHei UI");
     private static readonly HashSet<string> EmojiItems = [.. QuickToolsData.Emojis.SelectMany(c => c.Items)];
+    private static readonly HashSet<string> KaomojiItems = [.. QuickToolsData.Kaomojis.SelectMany(c => c.Items)];
     private bool _pinned;
 
     public QuickToolsWindow(ImeController ime)
@@ -89,8 +91,10 @@ public partial class QuickToolsWindow : Window
         var english = ime.Config.Language == "en";
         Title = ime.T("menu.quicktools");
         EmojiTab.Header = ime.T("tools.emoji");
+        KaomojiTab.Header = ime.T("tools.kaomoji");
         SymbolTab.Header = ime.T("tools.symbols");
         Fill(EmojiPanel, QuickToolsData.Emojis, english);
+        Fill(KaomojiPanel, QuickToolsData.Kaomojis, english);
         Fill(SymbolPanel, QuickToolsData.SpecialCharacters, english);
 
         ProviderBox.SelectionChanged += (_, _) => OnProviderChanged();
@@ -141,8 +145,19 @@ public partial class QuickToolsWindow : Window
 
     private Button InsertableButton(string text, bool autoClose = true)
     {
-        var button = new Button { Content = text, FontSize = 18, MinWidth = 36, Padding = new Thickness(4) };
-        if (EmojiItems.Contains(text)) button.FontFamily = EmojiFont;
+        var isKaomoji = KaomojiItems.Contains(text);
+        var button = isKaomoji
+            ? new Button
+            {
+                Content = text,
+                FontFamily = KaomojiFont,
+                FontSize = 13.5,
+                MinWidth = 128,
+                Padding = new Thickness(8, 5, 8, 5),
+                Margin = new Thickness(2),
+            }
+            : new Button { Content = text, FontSize = 18, MinWidth = 36, Padding = new Thickness(4) };
+        if (!isKaomoji && EmojiItems.Contains(text)) button.FontFamily = EmojiFont;
         button.Click += (_, _) => _ = InsertAsync(text, remember: true, autoClose: autoClose);
         return button;
     }
