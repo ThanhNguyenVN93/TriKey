@@ -324,7 +324,7 @@ public sealed class ImeController : IDisposable
 
     private DispatcherTimer CreateClipboardRestoreTimer()
     {
-        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(180) };
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(300) };
         timer.Tick += (_, _) =>
         {
             timer.Stop();
