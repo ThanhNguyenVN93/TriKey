@@ -64,9 +64,13 @@ public partial class App : Application
     {
         var processPath = Compat.GetProcessPath();
         if (string.IsNullOrEmpty(processPath)) return;
-        var oldPath = processPath + ".old";
-        try { if (File.Exists(oldPath)) File.Delete(oldPath); }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        var dir = Path.GetDirectoryName(processPath);
+        if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) return;
+        foreach (var oldPath in Directory.GetFiles(dir, "*.old"))
+        {
+            try { File.Delete(oldPath); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        }
     }
 
     private void CreateTray()

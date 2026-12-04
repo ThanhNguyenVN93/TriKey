@@ -1,0 +1,29 @@
+name: CI
+
+on:
+  push:
+    branches: [master, win7-net48]
+  pull_request:
+    branches: [master, win7-net48]
+
+jobs:
+  build-and-test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Restore
+        run: |
+          dotnet restore src/TriKey.App/TriKey.App.csproj
+          dotnet restore tests/TriKey.Tests/TriKey.Tests.csproj
+
+      - name: Build App (Release)
+        run: dotnet build src/TriKey.App/TriKey.App.csproj -c Release --no-restore
+
+      - name: Run Tests (Release)
+        run: dotnet run --project tests/TriKey.Tests/TriKey.Tests.csproj -c Release

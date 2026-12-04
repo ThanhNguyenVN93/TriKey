@@ -397,7 +397,7 @@ string SimulateTyping(IEngine engine, string keys)
       "draft": false,
       "prerelease": false,
       "assets": [
-        { "name": "TriKey-v1.2.0-win-x64.zip", "browser_download_url": "https://github.com/example-owner/frm_trikey/releases/download/v1.2.0/TriKey-v1.2.0-win-x64.zip" },
+        { "name": "TriKey-v1.2.0-net48.zip", "browser_download_url": "https://github.com/example-owner/frm_trikey/releases/download/v1.2.0/TriKey-v1.2.0-net48.zip" },
         { "name": "SHA256SUMS.txt", "browser_download_url": "https://github.com/example-owner/frm_trikey/releases/download/v1.2.0/SHA256SUMS.txt" }
       ]
     }
@@ -411,13 +411,13 @@ string SimulateTyping(IEngine engine, string keys)
     Assert(updater.ParseRelease(ssrfJson) is null, "Update.ParseRelease_BlockUntrustedUrl");
 
     var traversalJson = validJson.Replace(
-        "https://github.com/example-owner/frm_trikey/releases/download/v1.2.0/TriKey-v1.2.0-win-x64.zip",
-        "https://github.com/example-owner/frm_trikey/releases/download/../../evil/TriKey-v1.2.0-win-x64.zip");
+        "https://github.com/example-owner/frm_trikey/releases/download/v1.2.0/TriKey-v1.2.0-net48.zip",
+        "https://github.com/example-owner/frm_trikey/releases/download/../../evil/TriKey-v1.2.0-net48.zip");
     Assert(updater.ParseRelease(traversalJson) is null, "Update.ParseRelease_BlockUrlTraversal");
 
     var encodedTraversalJson = validJson.Replace(
-        "https://github.com/example-owner/frm_trikey/releases/download/v1.2.0/TriKey-v1.2.0-win-x64.zip",
-        "https://github.com/example-owner/frm_trikey/releases/download/v1..%2f..%2fevil/TriKey-v1.2.0-win-x64.zip");
+        "https://github.com/example-owner/frm_trikey/releases/download/v1.2.0/TriKey-v1.2.0-net48.zip",
+        "https://github.com/example-owner/frm_trikey/releases/download/v1..%2f..%2fevil/TriKey-v1.2.0-net48.zip");
     Assert(updater.ParseRelease(encodedTraversalJson) is null, "Update.ParseRelease_BlockEncodedTraversal");
 
     var redirectUpdater = new UpdateService("example-owner", "frm_trikey",
@@ -440,23 +440,29 @@ string SimulateTyping(IEngine engine, string keys)
     Directory.CreateDirectory(tempDir);
     try
     {
-        var goodZip = Path.Combine(tempDir, "TriKey-v1.2.0-win-x64.zip");
+        var goodZip = Path.Combine(tempDir, "TriKey-v1.2.0-net48.zip");
         using (var zip = ZipFile.Open(goodZip, ZipArchiveMode.Create))
         {
-            var entry = zip.CreateEntry("TriKey.exe");
-            using var s = entry.Open();
-            var b = Encoding.UTF8.GetBytes("FAKE-EXE-CONTENT");
-            s.Write(b, 0, b.Length);
+            foreach (var (name, content) in new[] { ("TriKey.exe", "FAKE-EXE-CONTENT"), ("TriKey.Core.dll", "FAKE-CORE-DLL"), ("TriKey.exe.config", "<configuration/>") })
+            {
+                var entry = zip.CreateEntry(name);
+                using var s = entry.Open();
+                var b = Encoding.UTF8.GetBytes(content);
+                s.Write(b, 0, b.Length);
+            }
         }
 
         var hash = Compat.Sha256Hex(File.ReadAllBytes(goodZip)).ToLowerInvariant();
-        var sums = $"{hash}  TriKey-v1.2.0-win-x64.zip\n";
-        Assert(UpdateService.VerifySha256(goodZip, sums, "TriKey-v1.2.0-win-x64.zip"), "Update.VerifySha256_Match");
-        Assert(!UpdateService.VerifySha256(goodZip, "0000  TriKey-v1.2.0-win-x64.zip", "TriKey-v1.2.0-win-x64.zip"), "Update.VerifySha256_Mismatch");
+        var sums = $"{hash}  TriKey-v1.2.0-net48.zip\n";
+        Assert(UpdateService.VerifySha256(goodZip, sums, "TriKey-v1.2.0-net48.zip"), "Update.VerifySha256_Match");
+        Assert(!UpdateService.VerifySha256(goodZip, "0000  TriKey-v1.2.0-net48.zip", "TriKey-v1.2.0-net48.zip"), "Update.VerifySha256_Mismatch");
 
         var extractDir = Path.Combine(tempDir, "extract");
         var extracted = UpdateService.ExtractExe(goodZip, extractDir + Path.DirectorySeparatorChar);
-        Assert(File.Exists(extracted) && File.ReadAllText(extracted) == "FAKE-EXE-CONTENT", "Update.ExtractExe_ValidTrailingSep");
+        Assert(File.Exists(extracted) && File.ReadAllText(extracted) == "FAKE-EXE-CONTENT"
+               && File.Exists(Path.Combine(extractDir, "TriKey.Core.dll"))
+               && File.Exists(Path.Combine(extractDir, "TriKey.exe.config")),
+            "Update.ExtractExe_ValidTrailingSep");
 
         var slipZip = Path.Combine(tempDir, "slip.zip");
         using (var zip = ZipFile.Open(slipZip, ZipArchiveMode.Create))
@@ -472,9 +478,15 @@ string SimulateTyping(IEngine engine, string keys)
         Assert(slipBlocked, "Update.ExtractExe_BlockZipSlip");
 
         var targetExe = Path.Combine(tempDir, "TriKey.exe");
+        var targetDll = Path.Combine(tempDir, "TriKey.Core.dll");
         File.WriteAllText(targetExe, "OLD");
+        File.WriteAllText(targetDll, "OLD-DLL");
         UpdateService.ApplyStagedUpdate(extracted, targetExe);
-        Assert(File.ReadAllText(targetExe) == "FAKE-EXE-CONTENT" && File.ReadAllText(targetExe + ".old") == "OLD",
+        Assert(File.ReadAllText(targetExe) == "FAKE-EXE-CONTENT"
+               && File.ReadAllText(targetExe + ".old") == "OLD"
+               && File.ReadAllText(targetDll) == "FAKE-CORE-DLL"
+               && File.ReadAllText(targetDll + ".old") == "OLD-DLL"
+               && File.Exists(Path.Combine(tempDir, "TriKey.exe.config")),
             "Update.ApplyStagedUpdate");
     }
     finally
