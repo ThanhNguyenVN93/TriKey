@@ -107,6 +107,18 @@ string SimulateTyping(IEngine engine, string keys)
     Assert(SimulateTyping(vi, "ww ") == "w ", "VI.Telex_DoubleKeyUndo_ww");
     vi.Reset();
     Assert(SimulateTyping(vi, "windows browser hello ") == "windows browser hello ", "VI.AutoRestore_EnglishWords");
+    foreach (var word in new[]
+    {
+        "release", "delete", "delegate", "decrease", "recreate", "repeated", "relevance", "server",
+        "address", "class", "classes", "coffee", "message", "password", "array", "error", "current",
+        "override", "difference", "success", "process", "defense", "between",
+    })
+    {
+        vi.Reset();
+        var actual = SimulateTyping(vi, word + " ");
+        if (actual != word + " ") Console.Error.WriteLine($"  mismatch: '{word}' -> '{actual}'");
+        Assert(actual == word + " ", $"VI.AutoRestore_{word}");
+    }
     vi.Reset();
     Assert(SimulateTyping(vi, "tieeng" + (char)8 + "s ") == "tiến ", "VI.Backspace_And_Retone");
     vi.Reset();

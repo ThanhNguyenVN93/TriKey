@@ -8,7 +8,15 @@ public sealed class VietnameseEngine : IEngine
 
     private readonly record struct Letter(char Base, Mark Mark, bool Upper);
 
-    private sealed record Snapshot(Letter[] Letters, int Tone, string Raw, bool Locked, bool Transformed, bool Undone);
+    private sealed record Snapshot(
+        Letter[] Letters,
+        int Tone,
+        string Raw,
+        bool Locked,
+        bool Transformed,
+        bool Undone,
+        int LastToneRawLen,
+        int LastMarkRawLen);
 
     private const int VkBack = 0x08, VkTab = 0x09, VkReturn = 0x0D;
 
@@ -23,6 +31,8 @@ public sealed class VietnameseEngine : IEngine
     private bool _transformed;
     private bool _undone;
     private bool _standaloneW;
+    private int _lastToneRawLen = -1;
+    private int _lastMarkRawLen = -1;
 
     public VietnameseEngine(ViSettings settings, IReadOnlyDictionary<string, string>? macros = null)
     {
@@ -37,6 +47,7 @@ public sealed class VietnameseEngine : IEngine
         _raw.Clear();
         _tone = 0;
         _locked = _transformed = _undone = _standaloneW = false;
+        _lastToneRawLen = _lastMarkRawLen = -1;
     }
 
     public EngineResult ProcessKey(KeyEvent key) => Process(key, englishOnly: false);
@@ -80,7 +91,8 @@ public sealed class VietnameseEngine : IEngine
         if (!IsWordChar(c, englishOnly)) return EndWord(c.ToString(), englishOnly);
 
         var before = Encode(Display());
-        _history.Add(new Snapshot([.. _letters], _tone, _raw.ToString(), _locked, _transformed, _undone));
+        _history.Add(new Snapshot([.. _letters], _tone, _raw.ToString(), _locked, _transformed, _undone,
+            _lastToneRawLen, _lastMarkRawLen));
         _raw.Append(c);
         if (englishOnly) _letters.Add(Plain(c));
         else Apply(c);
@@ -135,6 +147,8 @@ public sealed class VietnameseEngine : IEngine
         if (target == 0) { Reset(); return; }
 
         var raw = index >= 0 ? _history[index].Raw : new string(remaining.Select(l => Cased(l.Base, l.Upper)).ToArray());
+        var lastToneRawLen = index >= 0 ? _history[index].LastToneRawLen : -1;
+        var lastMarkRawLen = index >= 0 ? _history[index].LastMarkRawLen : -1;
         if (index >= 0) _history.RemoveRange(index, _history.Count - index);
         else _history.Clear();
 
@@ -145,6 +159,8 @@ public sealed class VietnameseEngine : IEngine
         _transformed = tone != 0 || remaining.Any(l => l.Mark != Mark.None);
         _locked = false;
         _standaloneW = false;
+        _lastToneRawLen = lastToneRawLen;
+        _lastMarkRawLen = lastMarkRawLen;
         // If deleting the last letter shifted the tone position (e.g. ModernTone=false on "hoàn"),
         // the on-screen text no longer matches Display(), so reset tracking cleanly.
         if (Display() != previous[..^1]) Reset();
@@ -164,7 +180,8 @@ public sealed class VietnameseEngine : IEngine
 
         if (_settings.MacroEnabled && (_macros.TryGetValue(shown, out var expansion) || _macros.TryGetValue(raw, out expansion)))
             replacement = expansion;
-        else if (!englishOnly && _settings.SpellCheck && _settings.AutoRestore && _transformed && !_undone && !IsValidSyllable())
+        else if (!englishOnly && _settings.SpellCheck && _settings.AutoRestore && _transformed
+            && (!_undone || HasAnyMarkOrTone()) && !IsValidSyllable())
             replacement = raw;
 
         Reset();
@@ -267,23 +284,47 @@ public sealed class VietnameseEngine : IEngine
             if (_tone == 0) return false;
             _tone = 0;
             _transformed = true;
+            _lastToneRawLen = -1;
             return true;
         }
         if (_tone == tone)
         {
             _tone = 0;
-            Undo(c);
+            // In Telex, tone keys (s/f/r/x/j) collide with English doubled consonants (class, coffee, array, error);
+            // keep _undone false in Telex so AutoRestore restores the full raw word on word end.
+            Undo(c, _settings.InputMethod != ViInputMethod.Telex && _lastToneRawLen >= 0 && _raw.Length == _lastToneRawLen + 1);
             return true;
         }
         _tone = tone;
         _transformed = true;
+        _lastToneRawLen = _raw.Length;
         return true;
     }
 
-    private void Undo(char c)
+    private void Undo(char c, bool consecutive)
     {
         _letters.Add(Plain(c));
-        _locked = _undone = true;
+        _locked = true;
+        if (consecutive) _undone = true;
+    }
+
+    private bool HasAnyMarkOrTone() => _tone != 0 || _letters.Any(l => l.Mark != Mark.None);
+
+    private bool HasConsonantThenVowelAfter(int index)
+    {
+        var seenConsonant = false;
+        for (var k = index + 1; k < _letters.Count; k++)
+        {
+            if (IsVowel(_letters[k]))
+            {
+                if (seenConsonant) return true;
+            }
+            else
+            {
+                seenConsonant = true;
+            }
+        }
+        return false;
     }
 
     private int FindTarget(string bases)
@@ -300,17 +341,20 @@ public sealed class VietnameseEngine : IEngine
     {
         var i = FindTarget(bases);
         if (i < 0) return false;
-        // Free marking may jump over a final consonant, but only over a limited number of later vowels.
-        if (_letters.Skip(i + 1).Count(IsVowel) > (bases.Length == 1 && mark == Mark.Hat ? 1 : 2)) return false;
+        // Free marking may jump over a final consonant, but never across a consonant+vowel boundary into an earlier syllable.
+        if (HasConsonantThenVowelAfter(i)
+            || _letters.Skip(i + 1).Count(IsVowel) > (bases.Length == 1 && mark == Mark.Hat ? 1 : 2))
+            return false;
         var target = _letters[i];
         if (target.Mark == mark)
         {
             _letters[i] = target with { Mark = Mark.None };
-            Undo(c);
+            Undo(c, _lastMarkRawLen >= 0 && _raw.Length == _lastMarkRawLen + 1);
             return true;
         }
         _letters[i] = target with { Mark = mark };
         _transformed = true;
+        _lastMarkRawLen = _raw.Length;
         return true;
     }
 
@@ -319,15 +363,18 @@ public sealed class VietnameseEngine : IEngine
         var i = _letters.Count - 1;
         if (_settings.FreeMarking && i >= 0 && _letters[0].Base == 'd') i = 0;
         if (i < 0 || _letters[i].Base != 'd') return false;
+        // "đ" only occurs word-initially in Vietnamese syllables; skip mid/end-word "dd" when spellcheck is active.
+        if (_settings.SpellCheck && i > 0) return false;
         if (_letters[i].Mark == Mark.Bar)
         {
             if (i != _letters.Count - 1 && _settings.InputMethod != ViInputMethod.VNI) return false;
             _letters[i] = _letters[i] with { Mark = Mark.None };
-            Undo(c);
+            Undo(c, _lastMarkRawLen >= 0 && _raw.Length == _lastMarkRawLen + 1);
             return true;
         }
         _letters[i] = _letters[i] with { Mark = Mark.Bar };
         _transformed = true;
+        _lastMarkRawLen = _raw.Length;
         return true;
     }
 
@@ -342,33 +389,35 @@ public sealed class VietnameseEngine : IEngine
     private bool SetHorn(char c)
     {
         var uo = FindUo();
-        if (uo >= 0)
+        if (uo >= 0 && !HasConsonantThenVowelAfter(uo + 1))
         {
             if (_letters[uo].Mark == Mark.Horn && _letters[uo + 1].Mark == Mark.Horn)
             {
                 _letters[uo] = _letters[uo] with { Mark = Mark.None };
                 _letters[uo + 1] = _letters[uo + 1] with { Mark = Mark.None };
-                Undo(c);
+                Undo(c, _lastMarkRawLen >= 0 && _raw.Length == _lastMarkRawLen + 1);
                 return true;
             }
             _letters[uo] = _letters[uo] with { Mark = Mark.Horn };
             _letters[uo + 1] = _letters[uo + 1] with { Mark = Mark.Horn };
             _transformed = true;
+            _lastMarkRawLen = _raw.Length;
             return true;
         }
 
         var i = FindTarget("ou");
-        if (i < 0) return false;
+        if (i < 0 || HasConsonantThenVowelAfter(i)) return false;
         // In "ua"/"ui"-like clusters the horn belongs to the u.
         if (_letters[i].Base == 'u' && i > 0 && _letters[i - 1].Base == 'u') i--;
         if (_letters[i].Mark == Mark.Horn)
         {
             _letters[i] = _letters[i] with { Mark = Mark.None };
-            Undo(c);
+            Undo(c, _lastMarkRawLen >= 0 && _raw.Length == _lastMarkRawLen + 1);
             return true;
         }
         _letters[i] = _letters[i] with { Mark = Mark.Horn };
         _transformed = true;
+        _lastMarkRawLen = _raw.Length;
         return true;
     }
 
@@ -391,7 +440,7 @@ public sealed class VietnameseEngine : IEngine
             if (!_settings.FreeMarking) break;
         }
 
-        if (a >= 0)
+        if (a >= 0 && !HasConsonantThenVowelAfter(a))
         {
             // "ua" -> "ưa" (mưa), but "qua" -> "quă"; "oa" -> "oă".
             if (_letters[a].Base == 'a')
@@ -400,8 +449,8 @@ public sealed class VietnameseEngine : IEngine
                 {
                     var u = _letters[a - 1];
                     _letters[a - 1] = u with { Mark = u.Mark == Mark.Horn ? Mark.None : Mark.Horn };
-                    if (u.Mark == Mark.Horn) Undo(c);
-                    else _transformed = true;
+                    if (u.Mark == Mark.Horn) Undo(c, _lastMarkRawLen >= 0 && _raw.Length == _lastMarkRawLen + 1);
+                    else { _transformed = true; _lastMarkRawLen = _raw.Length; }
                     return true;
                 }
                 return SetMark(c, Mark.Breve, "a");
@@ -413,6 +462,7 @@ public sealed class VietnameseEngine : IEngine
         _letters.Add(new Letter('u', Mark.Horn, char.IsUpper(c)));
         _transformed = true;
         _standaloneW = true;
+        _lastMarkRawLen = _raw.Length;
         return true;
     }
 
