@@ -5,7 +5,6 @@ using System.Text;
 using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Threading;
-using Microsoft.Win32;
 using TriKey.App.Native;
 using TriKey.Core;
 using static TriKey.App.Native.NativeMethods;
@@ -14,7 +13,6 @@ namespace TriKey.App.Services;
 
 public sealed class ImeController : IDisposable
 {
-    private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
     private const int VkShift = 0x10, VkControl = 0x11, VkMenu = 0x12, VkCapital = 0x14, VkSpace = 0x20,
         VkUp = 0x26, VkDown = 0x28, VkZ = 0x5A, VkLWin = 0x5B, VkRWin = 0x5C;
 
@@ -139,16 +137,11 @@ public sealed class ImeController : IDisposable
 
     public void SetStartWithWindows(bool enabled)
     {
-        using var key = Registry.CurrentUser.CreateSubKey(RunKey);
-        if (enabled)
-        {
-            if (string.IsNullOrEmpty(Environment.ProcessPath))
-                throw new InvalidOperationException("Process path is unavailable.");
-            key.SetValue("TriKey", $"\"{Environment.ProcessPath}\"");
-        }
-        else key.DeleteValue("TriKey", throwOnMissingValue: false);
+        StartupService.SetEnabled(enabled);
         Config.StartWithWindows = enabled;
     }
+
+    public StartupMethod GetStartupMethod() => StartupService.GetCurrentMethod();
 
     public void ResetEngines()
     {

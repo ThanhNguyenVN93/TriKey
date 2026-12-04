@@ -403,6 +403,88 @@ string SimulateTyping(IEngine engine, string keys)
     }
 }
 
+// 7. StartupManager (Registry primary + Startup folder fallback + dotnet.exe protection)
+{
+    var tempDir = Path.Combine(Path.GetTempPath(), "trikey-startup-" + Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(tempDir);
+    try
+    {
+        var fakeExe = Path.Combine(tempDir, "TriKey.exe");
+        File.WriteAllText(fakeExe, "exe");
+        var emptyDir = Path.Combine(tempDir, "empty");
+        Directory.CreateDirectory(emptyDir);
+
+        var renamedExe = Path.Combine(tempDir, "TriKey-1.0.exe");
+        File.WriteAllText(renamedExe, "exe");
+        Assert(StartupManager.ResolveExecutablePath(@"C:\Program Files\dotnet\dotnet.exe", emptyDir) is null,
+            "Startup.RejectDotnetWithoutTriKeyExe");
+        Assert(StartupManager.ResolveExecutablePath(@"C:\Program Files\dotnet\dotnet.exe", tempDir) == Path.GetFullPath(fakeExe),
+            "Startup.ResolveFromBaseDirectory");
+        Assert(StartupManager.ResolveExecutablePath(renamedExe, emptyDir) == Path.GetFullPath(renamedExe),
+            "Startup.AcceptRenamedExe");
+
+        string? regVal = null;
+        var hasShortcut = false;
+        var method1 = StartupManager.SetEnabled(true, fakeExe,
+            p => regVal = p, () => regVal = null, () => regVal,
+            _ => hasShortcut = true, () => hasShortcut = false);
+        Assert(method1 == StartupMethod.Registry && regVal == fakeExe && !hasShortcut,
+            "Startup.Enable_RegistryPrimary");
+
+        // Fallback to Startup folder when Registry write is blocked and no conflicting Run key exists
+        var method2 = StartupManager.SetEnabled(true, fakeExe,
+            _ => throw new UnauthorizedAccessException("Policy blocked"),
+            () => regVal = null,
+            () => null,
+            _ => hasShortcut = true,
+            () => hasShortcut = false);
+        Assert(method2 == StartupMethod.StartupFolder && hasShortcut,
+            "Startup.Enable_FallbackToShortcut");
+
+        // Fallback fails loudly if stale Run key points elsewhere and cannot be removed
+        var staleConflictCaught = false;
+        try
+        {
+            StartupManager.SetEnabled(true, fakeExe,
+                _ => throw new UnauthorizedAccessException("Policy blocked"),
+                () => throw new UnauthorizedAccessException("Cannot delete stale key"),
+                () => "\"C:\\Old\\TriKey.exe\"",
+                _ => hasShortcut = true,
+                () => hasShortcut = false);
+        }
+        catch (AggregateException) { staleConflictCaught = true; }
+        Assert(staleConflictCaught, "Startup.Enable_RejectsUndeletableStaleRunKey");
+
+        // GetMethod detects Registry or StartupFolder fallback
+        Assert(StartupManager.GetMethod(() => false, () => true) == StartupMethod.StartupFolder,
+            "Startup.GetMethod_DetectsShortcutFallback");
+        Assert(StartupManager.GetMethod(() => throw new UnauthorizedAccessException(), () => true) == StartupMethod.StartupFolder,
+            "Startup.GetMethod_RegistryDeniedFallsBack");
+
+        // Disable removes both Registry and Shortcut even if one throws
+        var shortcutDeleted = false;
+        var disableFailed = false;
+        try
+        {
+            StartupManager.SetEnabled(false, fakeExe,
+                _ => { }, () => throw new UnauthorizedAccessException("Reg locked"), () => null,
+                _ => { }, () => shortcutDeleted = true);
+        }
+        catch (UnauthorizedAccessException) { disableFailed = true; }
+        Assert(shortcutDeleted && disableFailed, "Startup.Disable_AttemptsBothTargets");
+
+        var methodOff = StartupManager.SetEnabled(false, fakeExe,
+            _ => { }, () => regVal = null, () => regVal,
+            _ => { }, () => hasShortcut = false);
+        Assert(methodOff == StartupMethod.Disabled && regVal is null && !hasShortcut,
+            "Startup.Disable_ClearsBoth");
+    }
+    finally
+    {
+        Directory.Delete(tempDir, recursive: true);
+    }
+}
+
 Console.WriteLine($"\nSummary: {passed} passed, {failed} failed.");
 return failed == 0 ? 0 : 1;
 

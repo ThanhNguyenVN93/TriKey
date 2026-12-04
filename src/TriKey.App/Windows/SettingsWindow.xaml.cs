@@ -46,7 +46,14 @@ public partial class SettingsWindow : Window
         Fill(CharsetBox, Enum.GetValues<ViCharset>(), c.Vi.Charset);
         Fill(MethodBox, Enum.GetValues<ViInputMethod>(), c.Vi.InputMethod);
         Fill(PageSizeBox, [5, 6, 7, 8, 9], Math.Clamp(c.Zh.PageSize, 5, 9));
-        StartupCheck.IsChecked = c.StartWithWindows;
+        var startupMethod = ime.GetStartupMethod();
+        StartupCheck.IsChecked = startupMethod != StartupMethod.Disabled;
+        StartupCheck.ToolTip = startupMethod switch
+        {
+            StartupMethod.Registry => "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run",
+            StartupMethod.StartupFolder => "Fallback: %AppData%\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\TriKey.lnk",
+            _ => "HKCU Run (fallback: Startup folder)",
+        };
         DarkCheck.IsChecked = c.DarkMode;
         AppAwareCheck.IsChecked = c.AppAwareMode;
         FreeMarkingCheck.IsChecked = c.Vi.FreeMarking;
@@ -268,7 +275,8 @@ public partial class SettingsWindow : Window
         {
             _ime.SetStartWithWindows(StartupCheck.IsChecked == true);
         }
-        catch (Exception ex) when (ex is UnauthorizedAccessException or System.Security.SecurityException or IOException)
+        catch (Exception ex) when (ex is UnauthorizedAccessException or System.Security.SecurityException or IOException
+            or InvalidOperationException or AggregateException or System.Runtime.InteropServices.COMException)
         {
             MessageBox.Show(this, ex.Message, "TriKey");
         }
