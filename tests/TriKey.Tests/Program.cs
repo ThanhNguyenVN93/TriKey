@@ -1,0 +1,413 @@
+﻿using System.IO.Compression;
+using System.Security.Cryptography;
+using System.Text;
+using TriKey.Core;
+
+var passed = 0;
+var failed = 0;
+
+void Assert(bool condition, string name)
+{
+    if (condition)
+    {
+        passed++;
+        Console.WriteLine($"[PASS] {name}");
+    }
+    else
+    {
+        failed++;
+        Console.Error.WriteLine($"[FAIL] {name}");
+    }
+}
+
+string SimulateTyping(IEngine engine, string keys)
+{
+    var buf = new StringBuilder();
+    foreach (var ch in keys)
+    {
+        KeyEvent ev = ch switch
+        {
+            '\x08' => new KeyEvent(0x08, '\0'),
+            '\n' => new KeyEvent(0x0D, '\0'),
+            '\t' => new KeyEvent(0x09, '\0'),
+            ' ' => new KeyEvent(0x20, ' '),
+            _ => new KeyEvent(0, ch),
+        };
+        var res = engine.ProcessKey(ev);
+        if (!res.Handled)
+        {
+            if (ch == '\x08')
+            {
+                if (buf.Length > 0) buf.Length--;
+            }
+            else
+            {
+                buf.Append(ch);
+            }
+        }
+        else
+        {
+            var bs = Math.Min(res.BackspaceCount, buf.Length);
+            buf.Length -= bs;
+            buf.Append(res.CommitText);
+        }
+    }
+    return buf.ToString();
+}
+
+// 1. ModeRouter
+{
+    var cfg = new AppConfig();
+    var router = new ModeRouter(cfg, InputMode.EN);
+    Assert(router.CurrentMode == InputMode.EN, "ModeRouter.Initial");
+    Assert(router.Cycle() == InputMode.VI, "ModeRouter.Cycle_EN_to_VI");
+    Assert(router.Cycle() == InputMode.ZH, "ModeRouter.Cycle_VI_to_ZH");
+    Assert(router.Cycle() == InputMode.EN, "ModeRouter.Cycle_ZH_to_EN");
+
+    Assert(router.OnForegroundAppChanged(@"C:\Program Files\WeChat\WeChat.exe") && router.CurrentMode == InputMode.ZH,
+        "ModeRouter.AppAware_WeChat");
+    Assert(router.OnForegroundAppChanged("winword") && router.CurrentMode == InputMode.VI,
+        "ModeRouter.AppAware_CaseInsensitive");
+    Assert(router.OnForegroundAppChanged("Code.exe") && router.CurrentMode == InputMode.EN,
+        "ModeRouter.AppAware_VSCode");
+
+    cfg.AppAwareMode = false;
+    Assert(!router.OnForegroundAppChanged("WeChat.exe") && router.CurrentMode == InputMode.EN,
+        "ModeRouter.AppAware_Disabled");
+}
+
+// 2. VietnameseEngine (Telex, VNI, VIQR, QuickTelex, SpellCheck, AutoRestore, Charsets, Macros)
+{
+    var vi = new VietnameseEngine(new ViSettings());
+    Assert(SimulateTyping(vi, "vieejt nam ") == "việt nam ", "VI.Telex_VietNam");
+    vi.Reset();
+    Assert(SimulateTyping(vi, "ddoong duowng ") == "đông dương ", "VI.Telex_DongDuong");
+    vi.Reset();
+    Assert(SimulateTyping(vi, "nguwowif ") == "người ", "VI.Telex_Nguoi");
+    vi.Reset();
+    Assert(SimulateTyping(vi, "toans ") == "toán ", "VI.Telex_FreeTone");
+    vi.Reset();
+    Assert(SimulateTyping(vi, "hoaf ") == "hoà ", "VI.Telex_ModernTone");
+
+    var oldTone = new VietnameseEngine(new ViSettings { ModernTone = false });
+    Assert(SimulateTyping(oldTone, "hoaf ") == "hòa ", "VI.Telex_OldTone");
+
+    vi.Reset();
+    Assert(SimulateTyping(vi, "aaa ") == "aa ", "VI.Telex_DoubleKeyUndo_aa");
+    vi.Reset();
+    Assert(SimulateTyping(vi, "ddd ") == "dd ", "VI.Telex_DoubleKeyUndo_dd");
+    vi.Reset();
+    Assert(SimulateTyping(vi, "ww ") == "w ", "VI.Telex_DoubleKeyUndo_ww");
+    vi.Reset();
+    Assert(SimulateTyping(vi, "windows browser hello ") == "windows browser hello ", "VI.AutoRestore_EnglishWords");
+    vi.Reset();
+    Assert(SimulateTyping(vi, "tieeng" + (char)8 + "s ") == "tiến ", "VI.Backspace_And_Retone");
+    vi.Reset();
+    Assert(SimulateTyping(vi, "hoaf" + (char)8 + "a ") == "hoa ", "VI.Backspace_DeletesToneVowel");
+    vi.Reset();
+    Assert(SimulateTyping(vi, "luww ") == "luw ", "VI.Telex_uww_PreservesU");
+    vi.Reset();
+    Assert(SimulateTyping(vi, "Ddawsk ddc ") == "Đắk đc ", "VI.SpellCheck_DakAndDeAbbr");
+
+    var oldToneBs = new VietnameseEngine(new ViSettings { ModernTone = false });
+    Assert(SimulateTyping(oldToneBs, "hoafn" + (char)8 + " ") == "hoà ", "VI.Backspace_OldTone_NoDrift");
+
+    var quick = new VietnameseEngine(new ViSettings { QuickTelex = true });
+    Assert(SimulateTyping(quick, "ccao ") == "chao ", "VI.QuickTelex_cc_ch");
+    quick.Reset();
+    Assert(SimulateTyping(quick, "nnayf ") == "ngày ", "VI.QuickTelex_nn_ng");
+
+    var vni = new VietnameseEngine(new ViSettings { InputMethod = ViInputMethod.VNI });
+    Assert(SimulateTyping(vni, "vie65t d9o6ng ") == "việt đông ", "VI.VNI_VietDong");
+
+    var viqr = new VietnameseEngine(new ViSettings { InputMethod = ViInputMethod.VIQR });
+    Assert(SimulateTyping(viqr, "vie^t. ") == "việt ", "VI.VIQR_Viet");
+
+    var tcvn = new VietnameseEngine(new ViSettings { Charset = ViCharset.TCVN3 });
+    var tcvnOut = SimulateTyping(tcvn, "vieejt ");
+    Assert(tcvnOut != "việt " && tcvnOut.Length == "việt ".Length, "VI.Charset_TCVN3");
+
+    var vniWin = new VietnameseEngine(new ViSettings { Charset = ViCharset.VNIWindows });
+    var vniOut = SimulateTyping(vniWin, "vieejt ");
+    Assert(vniOut.Contains("eä", StringComparison.Ordinal), "VI.Charset_VNIWindows");
+
+    var macros = new Dictionary<string, string> { ["vn"] = "Việt Nam", ["tphcm"] = "Thành phố Hồ Chí Minh" };
+    var macroEng = new VietnameseEngine(new ViSettings { MacroEnabled = true, MacroInEnglishMode = true }, macros);
+    Assert(SimulateTyping(macroEng, "vn ") == "Việt Nam ", "VI.Macro_InVI");
+
+    // EN mode macro only
+    var sbEn = new StringBuilder();
+    foreach (var ch in "tphcm ")
+    {
+        var ev = ch == ' ' ? new KeyEvent(0x20, ' ') : new KeyEvent(0, ch);
+        var res = macroEng.ProcessMacroOnly(ev);
+        if (!res.Handled) sbEn.Append(ch);
+        else { sbEn.Length -= res.BackspaceCount; sbEn.Append(res.CommitText); }
+    }
+    Assert(sbEn.ToString() == "Thành phố Hồ Chí Minh ", "VI.Macro_InEnglishMode");
+}
+
+// 3. ChineseEngine (rime-ice, 9x5 grid, DP segmentation, S2T, smart punctuation, UserDB, external dict)
+{
+    var tempDir = Path.Combine(Path.GetTempPath(), "trikey-test-" + Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(tempDir);
+    try
+    {
+        var userDb = Path.Combine(tempDir, "userdb.json");
+        var extDir = Path.Combine(tempDir, "rime");
+        Directory.CreateDirectory(extDir);
+        File.WriteAllText(Path.Combine(extDir, "custom.dict.yaml"),
+            "---\nname: custom\nversion: \"1\"\n...\n测试词\tce shi ci\t9999\n坏权重\thuai quan zhong\tNaN\n无穷\twu qiong\tInfinity\n\tmissing word\t10\n");
+
+        var zhCfg = new ZhSettings { PageSize = 9, ExternalDictionaryDir = extDir };
+        var zh = new ChineseEngine(zhCfg, userDb);
+
+        zh.ProcessKey(new KeyEvent(0, 'd'));
+        var dsCollapsed = zh.ProcessKey(new KeyEvent(0, 's'));
+        Assert(dsCollapsed.Preedit == "ds" && dsCollapsed.Candidates.Count == 9 && dsCollapsed.Candidates[0].Text == "都是",
+            "ZH.Abbreviation_ds_Collapsed9");
+
+        var dsExpanded = zh.SetExpanded(true);
+        Assert(dsExpanded.Candidates.Count == 45 && dsExpanded.TotalCandidates >= 45,
+            "ZH.Abbreviation_ds_Expanded9x5");
+
+        // Paging and Esc
+        var page2 = zh.ProcessKey(new KeyEvent(0x22, '\0')); // PageDown
+        Assert(page2.PageIndex == 1 && page2.Candidates.Count > 0, "ZH.Paging_PageDown");
+        var esc = zh.ProcessKey(new KeyEvent(0x1B, '\0')); // Escape
+        Assert(esc.Handled && esc.Preedit == "" && esc.CommitText == "", "ZH.Escape_Cancel");
+
+        // Multi-syllable segmentation & Space commit
+        foreach (var ch in "nihao") zh.ProcessKey(new KeyEvent(0, ch));
+        var commit = zh.ProcessKey(new KeyEvent(0x20, ' '));
+        Assert(commit.CommitText == "你好", "ZH.Segment_NiHao_SpaceCommit");
+
+        // External dictionary loaded
+        foreach (var ch in "ceshici") zh.ProcessKey(new KeyEvent(0, ch));
+        var extRes = zh.ProcessKey(new KeyEvent(0x20, ' '));
+        Assert(extRes.CommitText == "测试词", "ZH.ExternalYamlDictionary");
+
+        // Smart punctuation (decimal 1.5 keeps '.', normal ',' and '.' after space become '，' and '。')
+        var r1 = zh.ProcessKey(new KeyEvent(0, '1'));
+        var rDot = zh.ProcessKey(new KeyEvent(0, '.'));
+        var r5 = zh.ProcessKey(new KeyEvent(0, '5'));
+        Assert(!r1.Handled && !rDot.Handled && !r5.Handled, "ZH.SmartPunctuation_Decimal_1_5");
+
+        zh.ProcessKey(new KeyEvent(0x20, ' '));
+        var rComma = zh.ProcessKey(new KeyEvent(0, ','));
+        var rPeriod = zh.ProcessKey(new KeyEvent(0, '.'));
+        Assert(rComma.CommitText == "，" && rPeriod.CommitText == "。", "ZH.SmartPunctuation_Chinese");
+
+        // Traditional conversion (char + multi-char phrase)
+        zhCfg.Traditional = true;
+        foreach (var ch in "rengongzhineng") zh.ProcessKey(new KeyEvent(0, ch));
+        var tradPhrase = zh.ProcessKey(new KeyEvent(0x20, ' '));
+        Assert(tradPhrase.CommitText == "人工智慧", "ZH.Traditional_PhraseConversion");
+
+        foreach (var ch in "laoban") zh.ProcessKey(new KeyEvent(0, ch));
+        var tradLaoban = zh.ProcessKey(new KeyEvent(0x20, ' '));
+        Assert(tradLaoban.CommitText == "老闆", "ZH.Traditional_LaobanConversion");
+        zhCfg.Traditional = false;
+
+        // Pin + Delete + Persistence across restart
+        zh.ProcessKey(new KeyEvent(0, 'd'));
+        zh.ProcessKey(new KeyEvent(0, 's'));
+        zh.PinCandidate("但是", "ds");
+        zh.DeleteCandidate("多少", "ds");
+        zh.Reset();
+
+        var zhReloaded = new ChineseEngine(zhCfg, userDb);
+        zhReloaded.ProcessKey(new KeyEvent(0, 'd'));
+        zhReloaded.ProcessKey(new KeyEvent(0, 's'));
+        var reloadedDs = zhReloaded.SetExpanded(true);
+        Assert(reloadedDs.Candidates[0].Text == "但是" && reloadedDs.Candidates[0].IsPinned, "ZH.UserDb_PinPersisted");
+        Assert(!reloadedDs.Candidates.Any(c => c.Text == "多少"), "ZH.UserDb_DeletePersisted");
+
+        // Null/malformed userdb entries do not crash startup
+        File.WriteAllText(userDb, "[null, {\"Word\": null, \"Pinyin\": \"ds\"}]");
+        var zhSafeUserDb = new ChineseEngine(zhCfg, userDb);
+        Assert(zhSafeUserDb.GetUserEntries().Count == 0, "ZH.UserDb_SkipNullEntries");
+
+        // Partial composition + Backspace commits composed text instead of discarding it
+        foreach (var ch in "nihaonihao") zhSafeUserDb.ProcessKey(new KeyEvent(0, ch));
+        zhSafeUserDb.SelectCandidate(1); // "你好" (5 letters consumed, leaving "nihao")
+        for (var i = 0; i < 4; i++) zhSafeUserDb.ProcessKey(new KeyEvent(0x08, '\0'));
+        var bsCommit = zhSafeUserDb.ProcessKey(new KeyEvent(0x08, '\0'));
+        Assert(bsCommit.Handled && bsCommit.CommitText == "你好", "ZH.Backspace_CommitsPartialComposed");
+
+        // Deleted DP segmented sentence stays deleted
+        foreach (var ch in "nihaowomen") zhSafeUserDb.ProcessKey(new KeyEvent(0, ch));
+        zhSafeUserDb.DeleteCandidate("你好我们", "nihaowomen");
+        var afterDel = zhSafeUserDb.SetExpanded(false);
+        Assert(!afterDel.Candidates.Any(c => c.Text == "你好我们"), "ZH.DP_DeletedSentenceStaysHidden");
+        zhSafeUserDb.Reset();
+    }
+    finally
+    {
+        Directory.Delete(tempDir, recursive: true);
+    }
+}
+
+// 4. ConfigManager
+{
+    var tempDir = Path.Combine(Path.GetTempPath(), "trikey-cfg-" + Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(tempDir);
+    try
+    {
+        var cfgPath = Path.Combine(tempDir, "config.json");
+        var mgr = new ConfigManager(cfgPath);
+        var cfg = new AppConfig
+        {
+            Hotkey = "Alt+Z",
+            DarkMode = false,
+            Language = "en",
+            WizardCompleted = true,
+            Macros = new() { ["ko"] = "không" },
+        };
+        cfg.Vi.InputMethod = ViInputMethod.VNI;
+        cfg.Zh.Traditional = true;
+        mgr.Save(cfg);
+
+        var loaded = mgr.Load();
+        Assert(loaded.Hotkey == "Alt+Z" && !loaded.DarkMode && loaded.Language == "en"
+               && loaded.WizardCompleted && loaded.Macros["ko"] == "không"
+               && loaded.Vi.InputMethod == ViInputMethod.VNI && loaded.Zh.Traditional,
+            "ConfigManager.RoundTrip");
+
+        File.WriteAllText(cfgPath, "{\"Hotkey\": null, \"Language\": null, \"Macros\": {\"a\": null}}");
+        var sanitized = mgr.Load();
+        Assert(sanitized.Hotkey == "Ctrl+Space" && sanitized.Language == "vi" && sanitized.Macros.Count == 0,
+            "ConfigManager.SanitizeNullFields");
+
+        File.WriteAllText(cfgPath, "{ broken json");
+        var recovered = mgr.Load();
+        Assert(recovered.Hotkey == "Ctrl+Space" && File.Exists(cfgPath + ".bak"), "ConfigManager.CorruptBackup");
+    }
+    finally
+    {
+        Directory.Delete(tempDir, recursive: true);
+    }
+}
+
+// 5. Localization & QuickToolsData
+{
+    var allLocalized = Localization.Keys.All(k =>
+        Localization.Get(k, "vi") != k && Localization.Get(k, "en") != k);
+    Assert(allLocalized && Localization.Keys.Count() >= 35, "Localization.AllKeysBiLingual");
+    Assert(QuickToolsData.Emojis.Count >= 5 && QuickToolsData.SpecialCharacters.Count >= 5, "QuickToolsData.Populated");
+}
+
+// 6. UpdateService (ParseVersion, IsNewer, ParseRelease, VerifySha256, ExtractExe, ApplyStagedUpdate)
+{
+    Assert(UpdateService.ParseVersion("v1.2.3") == new Version(1, 2, 3), "Update.ParseVersion_Valid");
+    Assert(UpdateService.ParseVersion("1.2") == new Version(1, 2, 0), "Update.ParseVersion_TwoPart");
+    Assert(UpdateService.ParseVersion("not-a-version") is null, "Update.ParseVersion_Invalid");
+    Assert(UpdateService.IsNewer(new Version(1, 2, 4), new Version(1, 2, 3)), "Update.IsNewer_True");
+    Assert(!UpdateService.IsNewer(new Version(1, 2, 3), new Version(1, 2, 3)), "Update.IsNewer_EqualFalse");
+
+    var updater = new UpdateService("example-owner", "frm_trikey");
+    var validJson = """
+    {
+      "tag_name": "v1.2.0",
+      "draft": false,
+      "prerelease": false,
+      "assets": [
+        { "name": "TriKey-v1.2.0-win-x64.zip", "browser_download_url": "https://github.com/example-owner/frm_trikey/releases/download/v1.2.0/TriKey-v1.2.0-win-x64.zip" },
+        { "name": "SHA256SUMS.txt", "browser_download_url": "https://github.com/example-owner/frm_trikey/releases/download/v1.2.0/SHA256SUMS.txt" }
+      ]
+    }
+    """;
+    Assert(updater.ParseRelease(validJson) is { Version.Major: 1, Version.Minor: 2 }, "Update.ParseRelease_Valid");
+
+    var draftJson = validJson.Replace("\"draft\": false", "\"draft\": true");
+    Assert(updater.ParseRelease(draftJson) is null, "Update.ParseRelease_SkipDraft");
+
+    var ssrfJson = validJson.Replace("https://github.com/example-owner/frm_trikey/releases/download/", "https://evil.example.com/");
+    Assert(updater.ParseRelease(ssrfJson) is null, "Update.ParseRelease_BlockUntrustedUrl");
+
+    var traversalJson = validJson.Replace(
+        "https://github.com/example-owner/frm_trikey/releases/download/v1.2.0/TriKey-v1.2.0-win-x64.zip",
+        "https://github.com/example-owner/frm_trikey/releases/download/../../evil/TriKey-v1.2.0-win-x64.zip");
+    Assert(updater.ParseRelease(traversalJson) is null, "Update.ParseRelease_BlockUrlTraversal");
+
+    var encodedTraversalJson = validJson.Replace(
+        "https://github.com/example-owner/frm_trikey/releases/download/v1.2.0/TriKey-v1.2.0-win-x64.zip",
+        "https://github.com/example-owner/frm_trikey/releases/download/v1..%2f..%2fevil/TriKey-v1.2.0-win-x64.zip");
+    Assert(updater.ParseRelease(encodedTraversalJson) is null, "Update.ParseRelease_BlockEncodedTraversal");
+
+    var redirectUpdater = new UpdateService("example-owner", "frm_trikey",
+        new HttpClient(new RedirectingHandler(new Uri("https://evil.example.com/payload.zip"))));
+    var redirDir = Path.Combine(Path.GetTempPath(), "trikey-redir-" + Guid.NewGuid().ToString("N"));
+    var redirectBlocked = false;
+    try
+    {
+        var rel = updater.ParseRelease(validJson)!;
+        await redirectUpdater.DownloadAsync(rel, redirDir);
+    }
+    catch (InvalidOperationException) { redirectBlocked = true; }
+    finally
+    {
+        if (Directory.Exists(redirDir)) Directory.Delete(redirDir, recursive: true);
+    }
+    Assert(redirectBlocked, "Update.Download_BlockUntrustedRedirect");
+
+    var tempDir = Path.Combine(Path.GetTempPath(), "trikey-upd-" + Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(tempDir);
+    try
+    {
+        var goodZip = Path.Combine(tempDir, "TriKey-v1.2.0-win-x64.zip");
+        using (var zip = ZipFile.Open(goodZip, ZipArchiveMode.Create))
+        {
+            var entry = zip.CreateEntry("TriKey.exe");
+            using var s = entry.Open();
+            s.Write(Encoding.UTF8.GetBytes("FAKE-EXE-CONTENT"));
+        }
+
+        var hash = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(goodZip))).ToLowerInvariant();
+        var sums = $"{hash}  TriKey-v1.2.0-win-x64.zip\n";
+        Assert(UpdateService.VerifySha256(goodZip, sums, "TriKey-v1.2.0-win-x64.zip"), "Update.VerifySha256_Match");
+        Assert(!UpdateService.VerifySha256(goodZip, "0000  TriKey-v1.2.0-win-x64.zip", "TriKey-v1.2.0-win-x64.zip"), "Update.VerifySha256_Mismatch");
+
+        var extractDir = Path.Combine(tempDir, "extract");
+        var extracted = UpdateService.ExtractExe(goodZip, extractDir + Path.DirectorySeparatorChar);
+        Assert(File.Exists(extracted) && File.ReadAllText(extracted) == "FAKE-EXE-CONTENT", "Update.ExtractExe_ValidTrailingSep");
+
+        var slipZip = Path.Combine(tempDir, "slip.zip");
+        using (var zip = ZipFile.Open(slipZip, ZipArchiveMode.Create))
+        {
+            var entry = zip.CreateEntry("../evil.exe");
+            using var s = entry.Open();
+            s.Write("x"u8);
+        }
+        var slipBlocked = false;
+        try { UpdateService.ExtractExe(slipZip, extractDir); }
+        catch (InvalidDataException) { slipBlocked = true; }
+        Assert(slipBlocked, "Update.ExtractExe_BlockZipSlip");
+
+        var targetExe = Path.Combine(tempDir, "TriKey.exe");
+        File.WriteAllText(targetExe, "OLD");
+        UpdateService.ApplyStagedUpdate(extracted, targetExe);
+        Assert(File.ReadAllText(targetExe) == "FAKE-EXE-CONTENT" && File.ReadAllText(targetExe + ".old") == "OLD",
+            "Update.ApplyStagedUpdate");
+    }
+    finally
+    {
+        Directory.Delete(tempDir, recursive: true);
+    }
+}
+
+Console.WriteLine($"\nSummary: {passed} passed, {failed} failed.");
+return failed == 0 ? 0 : 1;
+
+sealed class RedirectingHandler(Uri finalUri) : HttpMessageHandler
+{
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        request.RequestUri = finalUri;
+        return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+        {
+            RequestMessage = request,
+            Content = new ByteArrayContent("evil"u8.ToArray()),
+        });
+    }
+}

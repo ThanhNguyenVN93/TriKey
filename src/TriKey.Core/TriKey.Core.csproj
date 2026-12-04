@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>TriKey.Core</RootNamespace>
+    <AssemblyName>TriKey.Core</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="Data\rime_ice_builtin.tsv" />
+    <EmbeddedResource Include="Data\opencc_s2t.tsv" />
+  </ItemGroup>
+</Project>

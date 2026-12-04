@@ -1,0 +1,456 @@
+# TriKey Built-in Rime-Ice Core Lexicon (Simplified Chinese)
+# Format: word\tpinyin (space-separated syllables)\tweight
+# Includes high-frequency single chars, common phrases, idioms, and full 9x5 (45+) candidates for abbreviations
+都是	dou shi	9500
+但是	dan shi	9400
+多少	duo shao	9300
+当时	dang shi	9200
+打算	da suan	9100
+到时	dao shi	9000
+倒是	dao shi	8900
+电视	dian shi	8800
+第三	di san	8700
+都说	dou shuo	8600
+读书	du shu	8500
+大事	da shi	8400
+大厦	da sha	8300
+电商	dian shang	8200
+单身	dan shen	8100
+大师	da shi	8000
+打死	da si	7900
+地上	di shang	7800
+到手	dao shou	7700
+丢失	diu shi	7600
+党史	dang shi	7500
+导师	dao shi	7400
+动手	dong shou	7300
+大叔	da shu	7200
+大神	da shen	7100
+定时	ding shi	7000
+对手	dui shou	6900
+倒数	dao shu	6800
+大赛	da sai	6700
+都市	du shi	6600
+多数	duo shu	6500
+对上	dui shang	6400
+的事	de shi	6300
+大声	da sheng	6200
+代收	dai shou	6100
+的是	de shi	6000
+懂事	dong shi	5900
+打上	da shang	5800
+大三	da san	5700
+嘚瑟	de se	5600
+多说	duo shuo	5500
+登上	deng shang	5400
+低俗	di su	5300
+毒蛇	du she	5200
+大树	da shu	5100
+打水	da shui	5000
+堵死	du si	4900
+的	de	10000
+地	de	8500
+得	de	8400
+到	dao	8200
+道	dao	8000
+大	da	8900
+打	da	7800
+但	dan	7700
+当	dang	7600
+等	deng	7500
+对	dui	8300
+多	duo	8100
+都	dou	8050
+读	du	7400
+点	dian	7900
+电	dian	7850
+第	di	7750
+低	di	7200
+定	ding	7650
+东	dong	7550
+动	dong	7500
+是	shi	9900
+时	shi	8800
+事	shi	8700
+十	shi	8600
+实	shi	8500
+说	shuo	8900
+水	shui	8400
+手	shou	8300
+上	shang	9100
+生	sheng	8450
+身	shen	8150
+三	san	8650
+四	si	8550
+思	si	7950
+送	song	7850
+算	suan	7750
+所	suo	8050
+岁	sui	7650
+你好	ni hao	9800
+你们	ni men	9200
+你好吗	ni hao ma	8600
+年轻	nian qing	8500
+女孩	nv hai	8400
+男孩	nan hai	8300
+内容	nei rong	8200
+能力	neng li	8100
+然后	ran hou	9000
+如果	ru guo	9300
+认为	ren wei	8800
+人们	ren men	8700
+人生	ren sheng	8500
+人民币	ren min bi	8400
+什么	shen me	9700
+为什么	wei shen me	9600
+我是	wo shi	9500
+我们	wo men	9650
+我在	wo zai	8900
+我的	wo de	9400
+问题	wen ti	9100
+文化	wen hua	8700
+文件	wen jian	8950
+完成	wan cheng	8800
+晚上	wan shang	8600
+网络	wang luo	8750
+网站	wang zhan	8500
+中国	zhong guo	9800
+中文	zhong wen	9300
+中间	zhong jian	8600
+重要	zhong yao	9100
+终于	zhong yu	8800
+中心	zhong xin	8900
+越南	yue nan	9800
+越南语	yue nan yu	9200
+河内	he nei	9100
+胡志明市	hu zhi ming shi	9000
+北京	bei jing	9500
+上海	shang hai	9400
+广州	guang zhou	8900
+深圳	shen zhen	9000
+香港	xiang gang	8800
+台湾	tai wan	8700
+谢谢	xie xie	9600
+不客气	bu ke qi	8900
+对不起	dui bu qi	9100
+没关系	mei guan xi	9000
+再见	zai jian	9200
+早上好	zao shang hao	8700
+晚安	wan an	8800
+请问	qing wen	9000
+知道	zhi dao	9500
+怎么	zen me	9400
+怎么样	zen me yang	9100
+这样	zhe yang	9200
+这里	zhe li	9000
+这个	zhe ge	9300
+这些	zhe xie	8900
+真的	zhen de	9100
+正在	zheng zai	8850
+准备	zhun bei	8800
+工作	gong zuo	9300
+公司	gong si	9200
+学习	xue xi	9250
+学生	xue sheng	9000
+学校	xue xiao	8900
+老师	lao shi	9100
+朋友	peng you	9300
+同学	tong xue	8700
+同事	tong shi	8800
+老板	lao ban	8600
+时间	shi jian	9350
+世界	shi jie	9150
+使用	shi yong	9050
+输入法	shu ru fa	9400
+键盘	jian pan	8900
+电脑	dian nao	9200
+手机	shou ji	9300
+软件	ruan jian	9100
+系统	xi tong	9000
+程序	cheng xu	8950
+代码	dai ma	8850
+开发	kai fa	8900
+设计	she ji	8800
+测试	ce shi	8750
+设置	she zhi	8800
+界面	jie mian	8650
+喜欢	xi huan	9200
+需要	xu yao	9300
+想要	xiang yao	9000
+可以	ke yi	9500
+可能	ke neng	9200
+应该	ying gai	9100
+必须	bi xu	8900
+已经	yi jing	9400
+因为	yin wei	9350
+所以	suo yi	9300
+虽然	sui ran	8900
+不过	bu guo	9000
+而且	er qie	9100
+或者	huo zhe	8950
+还是	hai shi	9200
+不是	bu shi	9400
+没有	mei you	9600
+不会	bu hui	9100
+不知道	bu zhi dao	9250
+高兴	gao xing	8900
+开心	kai xin	9000
+快乐	kuai le	8850
+加油	jia you	9100
+吃饭	chi fan	8900
+喝水	he shui	8600
+睡觉	shui jiao	8800
+天气	tian qi	8950
+今天	jin tian	9400
+明天	ming tian	9200
+昨天	zuo tian	9000
+现在	xian zai	9500
+以前	yi qian	8800
+以后	yi hou	9000
+马上	ma shang	8700
+一起	yi qi	9100
+一直	yi zhi	9050
+非常	fei chang	9300
+特别	te bie	8950
+比较	bi jiao	8900
+很多	hen duo	9200
+一点	yi dian	8900
+一些	yi xie	9000
+一样	yi yang	9100
+意思	yi si	8800
+大家	da jia	9300
+自己	zi ji	9400
+他们	ta men	9200
+她们	ta men	8500
+这里面	zhe li mian	8000
+怎么样啊	zen me yang a	7900
+一心一意	yi xin yi yi	8200
+一举两得	yi ju liang de	8100
+半途而废	ban tu er fei	7900
+不知所措	bu zhi suo cuo	7800
+莫名其妙	mo ming qi miao	8000
+画蛇添足	hua she tian zu	7700
+我	wo	9950
+你	ni	9900
+他	ta	9500
+她	ta	9400
+它	ta	8800
+们	men	9200
+人	ren	9600
+在	zai	9700
+有	you	9650
+不	bu	9800
+这	zhe	9550
+那	na	9300
+个	ge	9450
+和	he	9400
+与	yu	8500
+了	le	9750
+吗	ma	9200
+呢	ne	8900
+吧	ba	8800
+啊	a	9000
+好	hao	9500
+来	lai	9200
+去	qu	9150
+看	kan	9100
+听	ting	8700
+写	xie	8800
+想	xiang	9100
+要	yao	9350
+能	neng	9150
+会	hui	9250
+做	zuo	9050
+作	zuo	8700
+用	yong	8950
+给	gei	9000
+让	rang	8850
+把	ba	8950
+被	bei	8800
+从	cong	8900
+向	xiang	8600
+为	wei	9050
+以	yi	8950
+于	yu	8600
+之	zhi	8750
+而	er	8850
+也	ye	9300
+就	jiu	9400
+才	cai	9050
+还	hai	9200
+再	zai	9000
+很	hen	9450
+太	tai	9100
+最	zui	9150
+更	geng	9050
+真	zhen	8950
+小	xiao	9200
+中	zhong	9300
+新	xin	9000
+老	lao	8850
+高	gao	8800
+长	chang	8750
+快	kuai	8900
+慢	man	8400
+家	jia	9150
+国	guo	9100
+年	nian	9250
+月	yue	9100
+日	ri	9050
+天	tian	9200
+分	fen	8900
+钱	qian	8850
+块	kuai	8600
+号	hao	8800
+名	ming	8700
+字	zi	8950
+词	ci	8500
+话	hua	8850
+语	yu	8700
+文	wen	8800
+书	shu	8750
+学	xue	9000
+校	xiao	8400
+工	gong	8700
+业	ye	8600
+商	shang	8500
+网	wang	8900
+心	xin	9000
+情	qing	8750
+爱	ai	9100
+美	mei	8950
+花	hua	8600
+山	shan	8650
+海	hai	8700
+风	feng	8600
+雨	yu	8550
+雪	xue	8450
+火	huo	8500
+车	che	8800
+路	lu	8750
+门	men	8600
+房	fang	8550
+吃	chi	8900
+喝	he	8600
+玩	wan	8750
+买	mai	8950
+卖	mai	8500
+找	zhao	8850
+问	wen	8800
+答	da	8500
+开	kai	9050
+关	guan	8750
+进	jin	8850
+出	chu	9050
+回	hui	8950
+走	zou	8900
+跑	pao	8550
+站	zhan	8650
+坐	zuo	8700
+住	zhu	8750
+一	yi	9600
+二	er	9100
+五	wu	9000
+六	liu	8950
+七	qi	8900
+八	ba	8950
+九	jiu	8900
+百	bai	8700
+千	qian	8650
+万	wan	8800
+亿	yi	8500
+零	ling	8400
+两	liang	8950
+双	shuang	8300
+全	quan	8750
+每	mei	8800
+各	ge	8550
+另	ling	8400
+别的	bie de	8500
+其他	qi ta	8800
+所有	suo you	9000
+一切	yi qie	8850
+东西	dong xi	9100
+地方	di fang	9050
+时候	shi hou	9350
+办法	ban fa	8900
+机会	ji hui	8850
+希望	xi wang	9100
+觉得	jue de	9250
+感觉	gan jue	8950
+认为	ren wei	8800
+明白	ming bai	8900
+了解	liao jie	8850
+认识	ren shi	8900
+发现	fa xian	9000
+决定	jue ding	8900
+同意	tong yi	8750
+帮助	bang zhu	9000
+支持	zhi chi	8950
+感谢	gan xie	9000
+欢迎	huan ying	9100
+介绍	jie shao	8750
+联系	lian xi	8850
+沟通	gou tong	8600
+合作	he zuo	8800
+发展	fa zhan	8950
+成功	cheng gong	9050
+努力	nu li	8950
+坚持	jian chi	8800
+重要	zhong yao	9100
+安全	an quan	8950
+健康	jian kang	8900
+方便	fang bian	8900
+简单	jian dan	8950
+复杂	fu za	8400
+容易	rong yi	8900
+困难	kun nan	8650
+漂亮	piao liang	8950
+聪明	cong ming	8700
+厉害	li hai	8850
+不错	bu cuo	9100
+很好	hen hao	9300
+太好了	tai hao le	9000
+没问题	mei wen ti	9100
+差不多	cha bu duo	8900
+越来越	yue lai yue	9000
+不一定	bu yi ding	8800
+事实上	shi shi shang	8600
+实际上	shi ji shang	8650
+一般来说	yi ban lai shuo	8500
+人工智能	ren gong zhi neng	9100
+大语言模型	da yu yan mo xing	8800
+程序员	cheng xu yuan	8900
+开源	kai yuan	8700
+项目	xiang mu	9000
+功能	gong neng	8950
+版本	ban ben	8850
+更新	geng xin	8900
+下载	xia zai	8950
+安装	an zhuang	8900
+配置	pei zhi	8800
+默认	mo ren	8750
+快捷键	kuai jie jian	8800
+拼音	pin yin	9000
+繁体	fan ti	8700
+简体	jian ti	8750
+汉字	han zi	8950
+词语	ci yu	8550
+成语	cheng yu	8650
+龙	long	8700
+虎	hu	8400
+猫	mao	8750
+狗	gou	8700
+鱼	yu	8600
+茶	cha	8700
+酒	jiu	8650
+咖啡	ka fei	8800
+奶茶	nai cha	8900
+火锅	huo guo	8850
+面条	mian tiao	8600
+米饭	mi fan	8650
+苹果	ping guo	8900
+微软	wei ruan	8950
+谷歌	gu ge	8850
+github	github	5000
+windows	windows	5000

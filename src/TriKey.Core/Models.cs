@@ -1,0 +1,76 @@
+namespace TriKey.Core;
+
+public enum InputMode { EN, VI, ZH }
+public enum ViInputMethod { Telex, VNI, VIQR }
+public enum ViCharset { Unicode, TCVN3, VNIWindows }
+
+/// <summary>A key press. VkCode is the Windows virtual-key code; Char is the produced character or '\0'.</summary>
+public sealed record KeyEvent(int VkCode, char Char, bool IsShift = false, bool IsCtrl = false, bool IsAlt = false);
+
+/// <summary>Consumed is the number of input letters this candidate covers.</summary>
+public sealed record CandidateItem(string Text, string Pinyin = "", double Weight = 0, bool IsPinned = false, int Consumed = 0);
+
+public sealed class EngineResult
+{
+    public bool Handled { get; init; }
+    public string CommitText { get; init; } = "";
+    public int BackspaceCount { get; init; }
+    public string Preedit { get; init; } = "";
+    public IReadOnlyList<CandidateItem> Candidates { get; init; } = [];
+    public int TotalCandidates { get; init; }
+    public int PageIndex { get; init; }
+    public int PageSize { get; init; }
+
+    public static EngineResult PassThrough => new();
+}
+
+public interface IEngine
+{
+    EngineResult ProcessKey(KeyEvent key);
+    void Reset();
+}
+
+public sealed class ViSettings
+{
+    public ViInputMethod InputMethod { get; set; } = ViInputMethod.Telex;
+    public ViCharset Charset { get; set; } = ViCharset.Unicode;
+    public bool FreeMarking { get; set; } = true;
+    public bool ModernTone { get; set; } = true;
+    public bool SpellCheck { get; set; } = true;
+    public bool AutoRestore { get; set; } = true;
+    public bool AllowFJWZ { get; set; }
+    public bool QuickTelex { get; set; }
+    public bool MacroEnabled { get; set; } = true;
+    public bool MacroInEnglishMode { get; set; }
+}
+
+public sealed class ZhSettings
+{
+    public int PageSize { get; set; } = 5;
+    public bool Traditional { get; set; }
+    public bool ZhPunctuation { get; set; } = true;
+    public bool AutoLearn { get; set; } = true;
+    public string? ExternalDictionaryDir { get; set; }
+}
+
+public sealed class AppConfig
+{
+    public string Hotkey { get; set; } = "Ctrl+Space";
+    public bool StartWithWindows { get; set; }
+    public bool AppAwareMode { get; set; } = true;
+    public bool DarkMode { get; set; } = true;
+    public string Language { get; set; } = "vi";
+    public bool CompactFloatingBar { get; set; }
+    public bool WizardCompleted { get; set; }
+    public double? FloatingX { get; set; }
+    public double? FloatingY { get; set; }
+    public Dictionary<string, InputMode> AppRules { get; set; } = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["Code.exe"] = InputMode.EN,
+        ["WINWORD.EXE"] = InputMode.VI,
+        ["WeChat.exe"] = InputMode.ZH,
+    };
+    public Dictionary<string, string> Macros { get; set; } = new(StringComparer.Ordinal);
+    public ViSettings Vi { get; set; } = new();
+    public ZhSettings Zh { get; set; } = new();
+}

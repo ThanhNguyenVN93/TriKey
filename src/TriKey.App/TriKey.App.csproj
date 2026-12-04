@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <RootNamespace>TriKey.App</RootNamespace>
+    <AssemblyName>TriKey</AssemblyName>
+    <Version>1.0.0</Version>
+    <!-- "owner/repository" on GitHub used by "Check for updates"; empty disables it. -->
+    <UpdateRepository></UpdateRepository>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\TriKey.Core\TriKey.Core.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <Using Remove="System.Windows.Forms" />
+    <Using Remove="System.Drawing" />
+  </ItemGroup>
+  <ItemGroup>
+    <AssemblyMetadata Include="UpdateRepository" Value="$(UpdateRepository)" />
+  </ItemGroup>
+</Project>
