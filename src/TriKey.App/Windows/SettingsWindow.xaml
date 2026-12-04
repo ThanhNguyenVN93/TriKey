@@ -1,56 +1,96 @@
 <Window x:Class="TriKey.App.Windows.SettingsWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Width="680" Height="620" WindowStartupLocation="CenterScreen"
+        Width="620" SizeToContent="Height" ResizeMode="CanMinimize" WindowStartupLocation="CenterScreen"
+        Icon="pack://application:,,,/Assets/trikey.ico"
         Background="{DynamicResource BackgroundBrush}" Foreground="{DynamicResource TextBrush}">
-    <DockPanel Margin="10">
-        <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,8,0,0">
-            <Button x:Name="UpdateButton" Click="OnCheckUpdates"/>
-            <Button x:Name="SaveButton" Click="OnSave"/>
-            <Button x:Name="CancelButton" Click="OnCancel"/>
-        </StackPanel>
-        <TabControl TabStripPlacement="Left">
-            <TabItem x:Name="GeneralTab">
+    <StackPanel Margin="10">
+        <GroupBox x:Name="ControlGroup" Foreground="{DynamicResource TextBrush}">
+            <Grid Margin="6">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+                <TextBlock x:Name="ModeLabel" VerticalAlignment="Center" Margin="0,0,12,0"/>
+                <ComboBox x:Name="ModeBox" Grid.Column="1" Margin="2"/>
+                <TextBlock x:Name="CharsetLabel" Grid.Row="1" VerticalAlignment="Center" Margin="0,0,12,0"/>
+                <ComboBox x:Name="CharsetBox" Grid.Row="1" Grid.Column="1" Margin="2"/>
+                <TextBlock x:Name="MethodLabel" Grid.Row="2" VerticalAlignment="Center" Margin="0,0,12,0"/>
+                <ComboBox x:Name="MethodBox" Grid.Row="2" Grid.Column="1" Margin="2"/>
+                <TextBlock x:Name="HotkeyLabel" Grid.Row="3" VerticalAlignment="Center" Margin="0,0,12,0"/>
+                <ComboBox x:Name="HotkeyBox" Grid.Row="3" Grid.Column="1" Margin="2"/>
+            </Grid>
+        </GroupBox>
+
+        <DockPanel Margin="0,8,0,0">
+            <Button x:Name="ExpandButton" DockPanel.Dock="Left" Click="OnToggleExpanded"/>
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                <Button x:Name="UpdateButton" Click="OnCheckUpdates"/>
+                <Button x:Name="SaveButton" Click="OnSave"/>
+                <Button x:Name="CancelButton" Click="OnCancel"/>
+            </StackPanel>
+        </DockPanel>
+
+        <TabControl x:Name="Tabs" Height="430" Margin="0,8,0,0">
+            <TabItem x:Name="VietnameseTab">
                 <ScrollViewer VerticalScrollBarVisibility="Auto">
-                    <StackPanel Margin="12">
-                        <TextBlock x:Name="HotkeyLabel"/>
-                        <ComboBox x:Name="HotkeyBox" Margin="0,2,0,8"/>
-                        <TextBlock x:Name="LanguageLabel"/>
-                        <ComboBox x:Name="LanguageBox" Margin="0,2,0,8"/>
-                        <CheckBox x:Name="StartupCheck"/>
-                        <CheckBox x:Name="DarkCheck"/>
-                        <CheckBox x:Name="AppAwareCheck"/>
-                        <ListBox x:Name="RuleList" Height="120"/>
-                        <DockPanel>
-                            <Button x:Name="RemoveRuleButton" DockPanel.Dock="Right" Click="OnRemoveRule"/>
-                            <Button x:Name="AddRuleButton" DockPanel.Dock="Right" Click="OnAddRule"/>
-                            <ComboBox x:Name="RuleModeBox" DockPanel.Dock="Right" Width="70" Margin="2"/>
-                            <TextBox x:Name="RuleAppBox" ToolTip="app.exe"/>
-                        </DockPanel>
+                    <StackPanel Margin="8">
+                        <GroupBox x:Name="OtherGroup" Foreground="{DynamicResource TextBrush}">
+                            <StackPanel Margin="6">
+                                <CheckBox x:Name="FreeMarkingCheck"/>
+                                <CheckBox x:Name="ModernToneCheck"/>
+                                <CheckBox x:Name="SpellCheck"/>
+                                <CheckBox x:Name="AutoRestoreCheck"/>
+                                <CheckBox x:Name="FjwzCheck"/>
+                                <CheckBox x:Name="QuickTelexCheck"/>
+                                <CheckBox x:Name="ClipboardCheck"/>
+                            </StackPanel>
+                        </GroupBox>
+                        <GroupBox x:Name="MacroGroup" Foreground="{DynamicResource TextBrush}">
+                            <StackPanel Margin="6">
+                                <CheckBox x:Name="MacroCheck"/>
+                                <CheckBox x:Name="MacroEnglishCheck"/>
+                                <Button x:Name="EditMacrosButton" HorizontalAlignment="Left" Click="OnEditMacros"/>
+                            </StackPanel>
+                        </GroupBox>
+                        <GroupBox x:Name="SystemGroup" Foreground="{DynamicResource TextBrush}">
+                            <StackPanel Margin="6">
+                                <CheckBox x:Name="StartupCheck"/>
+                                <CheckBox x:Name="ShowOnStartupCheck"/>
+                                <CheckBox x:Name="BeepCheck"/>
+                                <CheckBox x:Name="NotifyCheck"/>
+                                <CheckBox x:Name="DarkCheck"/>
+                                <TextBlock x:Name="LanguageLabel" Margin="0,6,0,0"/>
+                                <ComboBox x:Name="LanguageBox" Margin="0,2,0,0"/>
+                            </StackPanel>
+                        </GroupBox>
                     </StackPanel>
                 </ScrollViewer>
             </TabItem>
-            <TabItem x:Name="VietnameseTab">
+            <TabItem x:Name="MacroTab">
                 <ScrollViewer VerticalScrollBarVisibility="Auto">
                     <StackPanel Margin="12">
-                        <TextBlock x:Name="CharsetLabel"/>
-                        <ComboBox x:Name="CharsetBox" Margin="0,2,0,8"/>
-                        <TextBlock x:Name="MethodLabel"/>
-                        <ComboBox x:Name="MethodBox" Margin="0,2,0,8"/>
-                        <CheckBox x:Name="FreeMarkingCheck"/>
-                        <CheckBox x:Name="ModernToneCheck"/>
-                        <CheckBox x:Name="SpellCheck"/>
-                        <CheckBox x:Name="AutoRestoreCheck"/>
-                        <CheckBox x:Name="FjwzCheck"/>
-                        <CheckBox x:Name="QuickTelexCheck"/>
-                        <CheckBox x:Name="MacroCheck"/>
-                        <CheckBox x:Name="MacroEnglishCheck"/>
-                        <ListBox x:Name="MacroList" Height="110"/>
+                        <TextBlock x:Name="MacroListLabel" Margin="0,0,0,2"/>
+                        <ListBox x:Name="MacroList" Height="140"/>
                         <DockPanel>
                             <Button x:Name="RemoveMacroButton" DockPanel.Dock="Right" Click="OnRemoveMacro"/>
                             <Button x:Name="AddMacroButton" DockPanel.Dock="Right" Click="OnAddMacro"/>
                             <TextBox x:Name="MacroKeyBox" Width="100"/>
                             <TextBox x:Name="MacroValueBox"/>
+                        </DockPanel>
+                        <CheckBox x:Name="AppAwareCheck" Margin="0,12,0,2"/>
+                        <ListBox x:Name="RuleList" Height="140"/>
+                        <DockPanel>
+                            <Button x:Name="RemoveRuleButton" DockPanel.Dock="Right" Click="OnRemoveRule"/>
+                            <Button x:Name="AddRuleButton" DockPanel.Dock="Right" Click="OnAddRule"/>
+                            <ComboBox x:Name="RuleModeBox" DockPanel.Dock="Right" Width="70" Margin="2"/>
+                            <TextBox x:Name="RuleAppBox" ToolTip="app.exe"/>
                         </DockPanel>
                     </StackPanel>
                 </ScrollViewer>
@@ -78,5 +118,5 @@
                 </ScrollViewer>
             </TabItem>
         </TabControl>
-    </DockPanel>
+    </StackPanel>
 </Window>

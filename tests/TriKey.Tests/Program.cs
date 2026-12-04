@@ -262,16 +262,23 @@ string SimulateTyping(IEngine engine, string keys)
             DarkMode = false,
             Language = "en",
             WizardCompleted = true,
+            BeepOnModeSwitch = true,
+            ShowModeNotification = true,
+            ShowSettingsOnStartup = true,
+            SettingsExpanded = true,
             Macros = new() { ["ko"] = "không" },
         };
         cfg.Vi.InputMethod = ViInputMethod.VNI;
+        cfg.Vi.UseClipboardForUnicode = true;
         cfg.Zh.Traditional = true;
         mgr.Save(cfg);
 
         var loaded = mgr.Load();
         Assert(loaded.Hotkey == "Alt+Z" && !loaded.DarkMode && loaded.Language == "en"
-               && loaded.WizardCompleted && loaded.Macros["ko"] == "không"
-               && loaded.Vi.InputMethod == ViInputMethod.VNI && loaded.Zh.Traditional,
+               && loaded.WizardCompleted && loaded.BeepOnModeSwitch && loaded.ShowModeNotification
+               && loaded.ShowSettingsOnStartup && loaded.SettingsExpanded
+               && loaded.Macros["ko"] == "không" && loaded.Vi.InputMethod == ViInputMethod.VNI
+               && loaded.Vi.UseClipboardForUnicode && loaded.Zh.Traditional,
             "ConfigManager.RoundTrip");
 
         File.WriteAllText(cfgPath, "{\"Hotkey\": null, \"Language\": null, \"Macros\": {\"a\": null}}");

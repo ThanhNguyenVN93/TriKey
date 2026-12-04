@@ -80,6 +80,13 @@
                     </Setter.Value>
                 </Setter>
             </Style>
+            <Style TargetType="GroupBox">
+                <Setter Property="Foreground" Value="{DynamicResource TextBrush}"/>
+                <Setter Property="BorderBrush" Value="{DynamicResource BorderLineBrush}"/>
+                <Setter Property="BorderThickness" Value="1"/>
+                <Setter Property="Margin" Value="0,0,0,8"/>
+                <Setter Property="Padding" Value="6"/>
+            </Style>
         </ResourceDictionary>
     </Application.Resources>
 </Application>

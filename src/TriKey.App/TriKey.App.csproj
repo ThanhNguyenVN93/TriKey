@@ -9,9 +9,13 @@
     <RootNamespace>TriKey.App</RootNamespace>
     <AssemblyName>TriKey</AssemblyName>
     <Version>1.0.0</Version>
+    <ApplicationIcon>Assets\trikey.ico</ApplicationIcon>
     <!-- "owner/repository" on GitHub used by "Check for updates"; empty disables it. -->
     <UpdateRepository></UpdateRepository>
   </PropertyGroup>
+  <ItemGroup>
+    <Resource Include="Assets\trikey.ico" />
+  </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\TriKey.Core\TriKey.Core.csproj" />
   </ItemGroup>

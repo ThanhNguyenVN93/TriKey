@@ -42,6 +42,7 @@ public sealed class ViSettings
     public bool QuickTelex { get; set; }
     public bool MacroEnabled { get; set; } = true;
     public bool MacroInEnglishMode { get; set; }
+    public bool UseClipboardForUnicode { get; set; }
 }
 
 public sealed class ZhSettings
@@ -62,6 +63,10 @@ public sealed class AppConfig
     public string Language { get; set; } = "vi";
     public bool CompactFloatingBar { get; set; }
     public bool WizardCompleted { get; set; }
+    public bool BeepOnModeSwitch { get; set; }
+    public bool ShowModeNotification { get; set; }
+    public bool ShowSettingsOnStartup { get; set; }
+    public bool SettingsExpanded { get; set; }
     public double? FloatingX { get; set; }
     public double? FloatingY { get; set; }
     public Dictionary<string, InputMode> AppRules { get; set; } = new(StringComparer.OrdinalIgnoreCase)

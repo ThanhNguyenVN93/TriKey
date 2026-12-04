@@ -2,6 +2,7 @@ using System.IO;
 using System.Reflection;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Threading;
 using TriKey.App.Services;
 using TriKey.Core;
 
@@ -12,6 +13,7 @@ public partial class SettingsWindow : Window
     private readonly ImeController _ime;
     private readonly Dictionary<string, InputMode> _rules;
     private readonly Dictionary<string, string> _macros;
+    private InputMode _initialMode;
     private CancellationTokenSource? _updateCts;
     private bool _closed;
     private bool _updateAppliedPendingRestart;
@@ -24,8 +26,20 @@ public partial class SettingsWindow : Window
         _macros = new(c.Macros, StringComparer.Ordinal);
         InitializeComponent();
         Closed += OnWindowClosed;
+        Loaded += (_, _) => { UpdateExpandedHeight(); ClampToWorkArea(); };
         Localize();
+        ApplyExpanded();
 
+        _initialMode = ime.Router.CurrentMode;
+        Fill(ModeBox, Enum.GetValues<InputMode>(), _initialMode);
+        _ime.ModeChanged += OnImeModeChanged;
+        ClipboardCheck.IsChecked = c.Vi.UseClipboardForUnicode;
+        ClipboardCheck.ToolTip = ime.Config.Language == "en"
+            ? "Temporarily uses clipboard (Ctrl+V) for Vietnamese Unicode when an app blocks SendInput (excluded from Win+V history)."
+            : "Tạm dùng clipboard (Ctrl+V) khi app chặn SendInput (tự ẩn khỏi lịch sử Win+V; khôi phục văn bản cũ sau khi dán).";
+        BeepCheck.IsChecked = c.BeepOnModeSwitch;
+        NotifyCheck.IsChecked = c.ShowModeNotification;
+        ShowOnStartupCheck.IsChecked = c.ShowSettingsOnStartup;
         Fill(HotkeyBox, ["Ctrl+Space", "Ctrl+Shift", "Alt+Z"], c.Hotkey);
         Fill(LanguageBox, ["vi", "en"], c.Language);
         Fill(RuleModeBox, Enum.GetValues<InputMode>(), InputMode.EN);
@@ -61,9 +75,20 @@ public partial class SettingsWindow : Window
     {
         var t = _ime.T;
         Title = $"TriKey - {t("menu.settings")}";
-        GeneralTab.Header = t("settings.general");
-        VietnameseTab.Header = t("settings.vietnamese");
-        ChineseTab.Header = t("settings.chinese");
+        VietnameseTab.Header = t("settings.tab.vi");
+        MacroTab.Header = t("settings.tab.macro");
+        ChineseTab.Header = t("settings.tab.zh");
+        ControlGroup.Header = t("settings.control");
+        ModeLabel.Text = t("settings.mode");
+        OtherGroup.Header = t("settings.other");
+        MacroGroup.Header = t("settings.macros");
+        SystemGroup.Header = t("settings.system");
+        MacroListLabel.Text = t("vi.macro");
+        EditMacrosButton.Content = t("settings.tab.macro");
+        ClipboardCheck.Content = t("vi.clipboard");
+        BeepCheck.Content = t("general.beep");
+        NotifyCheck.Content = t("general.notify");
+        ShowOnStartupCheck.Content = t("general.showonstartup");
         HotkeyLabel.Text = t("wizard.hotkey");
         LanguageLabel.Text = t("general.language");
         StartupCheck.Content = t("general.startup");
@@ -92,6 +117,53 @@ public partial class SettingsWindow : Window
         SaveButton.Content = t("common.save");
         CancelButton.Content = t("common.cancel");
     }
+
+    private void ApplyExpanded()
+    {
+        var expanded = _ime.Config.SettingsExpanded;
+        if (expanded) UpdateExpandedHeight();
+        Tabs.Visibility = expanded ? Visibility.Visible : Visibility.Collapsed;
+        ExpandButton.Content = _ime.T(expanded ? "settings.collapse" : "settings.expand");
+        if (expanded && IsLoaded)
+            Dispatcher.BeginInvoke(ClampToWorkArea, DispatcherPriority.Loaded);
+    }
+
+    private void UpdateExpandedHeight()
+    {
+        if (!_ime.Config.SettingsExpanded) return;
+        Tabs.Height = Math.Clamp(GetWorkArea().Height - 280, 240, 430);
+    }
+
+    private Rect GetWorkArea()
+    {
+        var target = PresentationSource.FromVisual(this)?.CompositionTarget;
+        if (target is not null && target.TransformFromDevice is var fromDevice)
+        {
+            var centerPx = target.TransformToDevice.Transform(new Point(Left + ActualWidth / 2, Top + ActualHeight / 2));
+            var screen = System.Windows.Forms.Screen.FromPoint(new System.Drawing.Point((int)centerPx.X, (int)centerPx.Y));
+            var topLeft = fromDevice.Transform(new Point(screen.WorkingArea.Left, screen.WorkingArea.Top));
+            var bottomRight = fromDevice.Transform(new Point(screen.WorkingArea.Right, screen.WorkingArea.Bottom));
+            return new Rect(topLeft, bottomRight);
+        }
+        return SystemParameters.WorkArea;
+    }
+
+    private void ClampToWorkArea()
+    {
+        var area = GetWorkArea();
+        Left = Math.Clamp(Left, area.Left, Math.Max(area.Left, area.Right - ActualWidth));
+        Top = Math.Clamp(Top, area.Top, Math.Max(area.Top, area.Bottom - ActualHeight));
+    }
+
+    // Persisted immediately, so the layout is remembered even after Cancel.
+    private void OnToggleExpanded(object sender, RoutedEventArgs e)
+    {
+        _ime.Config.SettingsExpanded = !_ime.Config.SettingsExpanded;
+        ApplyExpanded();
+        _ime.SaveConfig();
+    }
+
+    private void OnEditMacros(object sender, RoutedEventArgs e) => Tabs.SelectedItem = MacroTab;
 
     private void RefreshRules() => RuleList.ItemsSource =
         _rules.Select(r => new Row(r.Key, $"{r.Key}  →  {r.Value}")).ToList();
@@ -176,7 +248,7 @@ public partial class SettingsWindow : Window
         c.AppAwareMode = AppAwareCheck.IsChecked == true;
         // Mutate in place: the engines hold references to these collections.
         c.AppRules.Clear();
-        foreach (var (app, mode) in _rules) c.AppRules[app] = mode;
+        foreach (var (app, ruleMode) in _rules) c.AppRules[app] = ruleMode;
         c.Macros.Clear();
         foreach (var (key, value) in _macros) c.Macros[key] = value;
         c.Vi.Charset = (ViCharset)CharsetBox.SelectedItem;
@@ -200,8 +272,15 @@ public partial class SettingsWindow : Window
         {
             MessageBox.Show(this, ex.Message, "TriKey");
         }
+        c.Vi.UseClipboardForUnicode = ClipboardCheck.IsChecked == true;
+        c.BeepOnModeSwitch = BeepCheck.IsChecked == true;
+        c.ShowModeNotification = NotifyCheck.IsChecked == true;
+        c.ShowSettingsOnStartup = ShowOnStartupCheck.IsChecked == true;
         _ime.ResetEngines();
         _ime.SaveConfig();
+        // Only when the user picked a different mode; app rules may have switched it meanwhile.
+        var mode = (InputMode)ModeBox.SelectedItem;
+        if (mode != _initialMode) _ime.Router.SetMode(mode);
         Close();
     }
 
@@ -209,9 +288,17 @@ public partial class SettingsWindow : Window
 
     private void OnCancel(object sender, RoutedEventArgs e) => Close();
 
+    private void OnImeModeChanged()
+    {
+        if (_closed) return;
+        _initialMode = _ime.Router.CurrentMode;
+        ModeBox.SelectedItem = _initialMode;
+    }
+
     private void OnWindowClosed(object? sender, EventArgs e)
     {
         _closed = true;
+        _ime.ModeChanged -= OnImeModeChanged;
         _updateCts?.Cancel();
         _updateCts?.Dispose();
         _updateCts = null;

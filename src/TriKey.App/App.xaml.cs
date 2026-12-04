@@ -1,9 +1,12 @@
 using System.IO;
 using System.Windows;
+using System.Windows.Threading;
+using TriKey.App.Native;
 using TriKey.App.Services;
 using TriKey.App.Themes;
 using TriKey.App.Windows;
 using TriKey.Core;
+using Drawing = System.Drawing;
 using Forms = System.Windows.Forms;
 
 namespace TriKey.App;
@@ -18,6 +21,8 @@ public partial class App : Application
     private SettingsWindow? _settings;
     private QuickToolsWindow? _quickTools;
     private SetupWizardWindow? _wizard;
+    private DispatcherTimer? _notifyTimer;
+    private readonly Dictionary<InputMode, Drawing.Icon> _modeIcons = [];
 
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -40,10 +45,11 @@ public partial class App : Application
             _candidates = new CandidateWindow(_ime);
             _bar = new FloatingBarWindow(_ime, ShowQuickTools, ShowSettings);
             CreateTray();
-            _ime.ModeChanged += UpdateTray;
+            _ime.ModeChanged += OnModeChanged;
             _ime.ConfigChanged += OnConfigChanged;
             _bar.Show();
             _ime.Start();
+            if (_ime.Config.ShowSettingsOnStartup) ShowSettings();
             if (!_ime.Config.WizardCompleted) ShowWizard();
         }
         catch (Exception ex)
@@ -64,10 +70,58 @@ public partial class App : Application
 
     private void CreateTray()
     {
-        _tray = new Forms.NotifyIcon { Icon = System.Drawing.SystemIcons.Application, Visible = true };
+        foreach (var mode in Enum.GetValues<InputMode>())
+            _modeIcons[mode] = CreateModeIcon(mode);
+        _tray = new Forms.NotifyIcon
+        {
+            Icon = _modeIcons.GetValueOrDefault(InputMode.EN, Drawing.SystemIcons.Application),
+            Visible = true
+        };
         _tray.DoubleClick += (_, _) => ShowSettings();
         BuildTrayMenu();
         UpdateTray();
+    }
+
+    private static Drawing.Icon CreateModeIcon(InputMode mode)
+    {
+        using var bmp = new Drawing.Bitmap(32, 32, Drawing.Imaging.PixelFormat.Format32bppArgb);
+        using var g = Drawing.Graphics.FromImage(bmp);
+        g.SmoothingMode = Drawing.Drawing2D.SmoothingMode.AntiAlias;
+        g.TextRenderingHint = Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+        g.Clear(Drawing.Color.Transparent);
+
+        var bg = mode switch
+        {
+            InputMode.VI => Drawing.Color.FromArgb(255, 0xFF, 0x57, 0x22),
+            InputMode.ZH => Drawing.Color.FromArgb(255, 0x22, 0x8B, 0xE6),
+            _ => Drawing.Color.FromArgb(255, 0x3B, 0x42, 0x52),
+        };
+        using var path = new Drawing.Drawing2D.GraphicsPath();
+        const float pad = 1f, w = 30f, r = 7f;
+        path.AddArc(pad, pad, r * 2, r * 2, 180, 90);
+        path.AddArc(pad + w - r * 2, pad, r * 2, r * 2, 270, 90);
+        path.AddArc(pad + w - r * 2, pad + w - r * 2, r * 2, r * 2, 0, 90);
+        path.AddArc(pad, pad + w - r * 2, r * 2, r * 2, 90, 90);
+        path.CloseFigure();
+
+        using var brush = new Drawing.SolidBrush(bg);
+        g.FillPath(brush, path);
+
+        var label = mode switch { InputMode.VI => "VI", InputMode.ZH => "中", _ => "EN" };
+        using var font = new Drawing.Font("Segoe UI", mode == InputMode.ZH ? 18f : 15f, Drawing.FontStyle.Bold, Drawing.GraphicsUnit.Pixel);
+        using var sf = new Drawing.StringFormat { Alignment = Drawing.StringAlignment.Center, LineAlignment = Drawing.StringAlignment.Center };
+        g.DrawString(label, font, Drawing.Brushes.White, new Drawing.RectangleF(0, 1, 32, 31), sf);
+
+        var hIcon = bmp.GetHicon();
+        try
+        {
+            using var wrapped = Drawing.Icon.FromHandle(hIcon);
+            return (Drawing.Icon)wrapped.Clone();
+        }
+        finally
+        {
+            NativeMethods.DestroyIcon(hIcon);
+        }
     }
 
     private void BuildTrayMenu()
@@ -90,9 +144,32 @@ public partial class App : Application
     private void UpdateTray()
     {
         if (_tray is null || _ime is null) return;
-        _tray.Text = $"TriKey - {_ime.Router.CurrentMode}";
+        var current = _ime.Router.CurrentMode;
+        if (_modeIcons.TryGetValue(current, out var icon)) _tray.Icon = icon;
+        _tray.Text = $"TriKey - {current}";
         foreach (var item in _tray.ContextMenuStrip!.Items.OfType<Forms.ToolStripMenuItem>())
-            item.Checked = item.Tag is InputMode mode && mode == _ime.Router.CurrentMode;
+            item.Checked = item.Tag is InputMode mode && mode == current;
+    }
+
+    private void OnModeChanged()
+    {
+        UpdateTray();
+        if (_ime is null || !_ime.Config.ShowModeNotification) return;
+        _notifyTimer ??= CreateNotifyTimer();
+        _notifyTimer.Stop();
+        _notifyTimer.Start();
+    }
+
+    private DispatcherTimer CreateNotifyTimer()
+    {
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(180) };
+        timer.Tick += (_, _) =>
+        {
+            timer.Stop();
+            if (_tray is not null && _ime is not null && _ime.Config.ShowModeNotification)
+                _tray.ShowBalloonTip(1000, "TriKey", $"{_ime.T("settings.mode")}: {_ime.Router.CurrentMode}", Forms.ToolTipIcon.Info);
+        };
+        return timer;
     }
 
     private void OnConfigChanged()
@@ -110,6 +187,7 @@ public partial class App : Application
             _settings.Closed += (_, _) => _settings = null;
             _settings.Show();
         }
+        if (_settings.WindowState == WindowState.Minimized) _settings.WindowState = WindowState.Normal;
         _settings.Activate();
     }
 
@@ -137,13 +215,17 @@ public partial class App : Application
 
     protected override void OnExit(ExitEventArgs e)
     {
+        _notifyTimer?.Stop();
         _ime?.Dispose();
         if (_tray is not null)
         {
             _tray.Visible = false;
             _tray.ContextMenuStrip?.Dispose();
             _tray.Dispose();
+            _tray = null;
         }
+        foreach (var icon in _modeIcons.Values) icon.Dispose();
+        _modeIcons.Clear();
         _mutex?.ReleaseMutex();
         _mutex?.Dispose();
         base.OnExit(e);

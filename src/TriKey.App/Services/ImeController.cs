@@ -3,6 +3,7 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows;
+using System.Windows.Interop;
 using System.Windows.Threading;
 using Microsoft.Win32;
 using TriKey.App.Native;
@@ -24,10 +25,19 @@ public sealed class ImeController : IDisposable
     private readonly HashSet<uint> _swallowed = [];
     private IntPtr _hook;
     private IntPtr _typingWindow;
+    private HwndSource? _clipboardWindow;
+    private DispatcherTimer? _clipboardRestoreTimer;
+    private string? _savedClipboardText;
+    private uint _lastPasteSeq;
+    private static readonly uint FmtExcludeMonitor = RegisterClipboardFormat("ExcludeClipboardContentFromMonitorProcessing");
+    private static readonly uint FmtHistory = RegisterClipboardFormat("CanIncludeInClipboardHistory");
+    private static readonly uint FmtCloud = RegisterClipboardFormat("CanUploadToCloudClipboard");
     private string? _lastProcess;
     private bool _chordArmed;
     private uint _hotkeyHeldVk;
-    private bool _disposed;
+    private volatile bool _disposed;
+    private int _beepActive;
+    private int _pendingBeepFrequency;
     private string _preedit = "";
 
     public ImeController()
@@ -37,10 +47,12 @@ public sealed class ImeController : IDisposable
         Vietnamese = new VietnameseEngine(Config.Vi, Config.Macros);
         var userDb = Path.Combine(Path.GetDirectoryName(_configManager.ConfigPath)!, "userdb.json");
         Chinese = new ChineseEngine(Config.Zh, userDb);
-        Router.ModeChanged += _ =>
+        Router.ModeChanged += mode =>
         {
+            if (!_disposed && Config.BeepOnModeSwitch)
+                TriggerBeep(mode switch { InputMode.VI => 900, InputMode.ZH => 1200, _ => 600 });
             ResetEngines();
-            _dispatcher.BeginInvoke(() => ModeChanged?.Invoke());
+            _dispatcher.BeginInvoke(() => { if (!_disposed) ModeChanged?.Invoke(); });
         };
         _proc = HookCallback;
         _timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
@@ -76,8 +88,40 @@ public sealed class ImeController : IDisposable
         if (_disposed) return;
         _disposed = true;
         _timer.Stop();
+        _clipboardRestoreTimer?.Stop();
+        _savedClipboardText = null;
         if (_hook != IntPtr.Zero) UnhookWindowsHookEx(_hook);
         _hook = IntPtr.Zero;
+        _clipboardWindow?.Dispose();
+        _clipboardWindow = null;
+    }
+
+    private void TriggerBeep(int frequency)
+    {
+        Volatile.Write(ref _pendingBeepFrequency, frequency);
+        if (Interlocked.CompareExchange(ref _beepActive, 1, 0) != 0) return;
+        _ = Task.Run(() =>
+        {
+            while (true)
+            {
+                try
+                {
+                    while (!_disposed)
+                    {
+                        var freq = Interlocked.Exchange(ref _pendingBeepFrequency, 0);
+                        if (freq == 0) break;
+                        try { Console.Beep(freq, 40); } catch { }
+                    }
+                }
+                finally
+                {
+                    Volatile.Write(ref _beepActive, 0);
+                }
+                if (_disposed || Volatile.Read(ref _pendingBeepFrequency) == 0
+                    || Interlocked.CompareExchange(ref _beepActive, 1, 0) != 0)
+                    break;
+            }
+        });
     }
 
     public void SaveConfig()
@@ -137,8 +181,21 @@ public sealed class ImeController : IDisposable
 
     // ---- output ----
 
-    public static void SendText(string text, int backspaces = 0)
+    public void SendText(string text, int backspaces = 0)
     {
+        if (Config.Vi.UseClipboardForUnicode && Router.CurrentMode == InputMode.VI
+            && !Down(VkMenu) && !Down(VkLWin) && !Down(VkRWin))
+        {
+            var bodyEnd = text.Length;
+            while (bodyEnd > 0 && text[bodyEnd - 1] is '\r' or '\n' or '\t') bodyEnd--;
+            var body = bodyEnd == text.Length ? text : text[..bodyEnd];
+            if (body.Any(c => c > 0x7F) && TrySetClipboardText(body))
+            {
+                SendPasteWithBackspaces(backspaces, text.AsSpan(bodyEnd));
+                return;
+            }
+        }
+
         var inputs = new List<INPUT>((backspaces + text.Length) * 2);
         for (var i = 0; i < backspaces; i++) AddKey(inputs, 0x08, 0, 0);
         foreach (var c in text)
@@ -148,17 +205,206 @@ public sealed class ImeController : IDisposable
             else if (c == '\t') AddKey(inputs, 0x09, 0, 0);
             else AddKey(inputs, 0, c, KEYEVENTF_UNICODE);
         }
+        Send(inputs);
+    }
+
+    private static void Send(List<INPUT> inputs)
+    {
         if (inputs.Count > 0) SendInput((uint)inputs.Count, [.. inputs], Marshal.SizeOf<INPUT>());
     }
+
+    private bool TrySetClipboardText(string text)
+    {
+        if (_disposed || !_dispatcher.CheckAccess()) return false;
+        _clipboardWindow ??= new HwndSource(new HwndSourceParameters("TriKeyClipboard") { ParentWindow = HWND_MESSAGE });
+        var hwnd = _clipboardWindow.Handle;
+        if (hwnd == IntPtr.Zero) return false;
+
+        // Allocate all native clipboard blocks before opening/emptying the clipboard.
+        var hText = AllocUnicodeText(text);
+        if (hText == IntPtr.Zero) return false;
+        var hMonitor = FmtExcludeMonitor != 0 ? AllocDword(1) : IntPtr.Zero;
+        var hHistory = FmtHistory != 0 ? AllocDword(0) : IntPtr.Zero;
+        var hCloud = FmtCloud != 0 ? AllocDword(0) : IntPtr.Zero;
+
+        var opened = false;
+        try
+        {
+            if (!OpenClipboard(hwnd)) return false;
+            opened = true;
+
+            // Preserve user's existing text once across a rapid typing burst.
+            if (_clipboardRestoreTimer is null || !_clipboardRestoreTimer.IsEnabled)
+                _savedClipboardText = ReadClipboardTextUnlocked();
+
+            if (!EmptyClipboard()) return false;
+            if (SetClipboardData(CF_UNICODETEXT, hText) == IntPtr.Zero) return false;
+            hText = IntPtr.Zero; // ownership transferred to Windows
+
+            TransferExclusionFormat(FmtExcludeMonitor, ref hMonitor);
+            TransferExclusionFormat(FmtHistory, ref hHistory);
+            TransferExclusionFormat(FmtCloud, ref hCloud);
+            return true;
+        }
+        finally
+        {
+            if (opened)
+            {
+                _lastPasteSeq = GetClipboardSequenceNumber();
+                CloseClipboard();
+            }
+            FreeIfOwned(hText);
+            FreeIfOwned(hMonitor);
+            FreeIfOwned(hHistory);
+            FreeIfOwned(hCloud);
+
+            if (opened && _savedClipboardText is not null && !_disposed)
+            {
+                _clipboardRestoreTimer ??= CreateClipboardRestoreTimer();
+                _clipboardRestoreTimer.Stop();
+                _clipboardRestoreTimer.Start();
+            }
+        }
+    }
+
+    private DispatcherTimer CreateClipboardRestoreTimer()
+    {
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(180) };
+        timer.Tick += (_, _) =>
+        {
+            timer.Stop();
+            var saved = _savedClipboardText;
+            _savedClipboardText = null;
+            if (saved is null || _disposed || GetClipboardSequenceNumber() != _lastPasteSeq) return;
+            RestoreClipboardText(saved);
+        };
+        return timer;
+    }
+
+    private void RestoreClipboardText(string text)
+    {
+        if (_clipboardWindow?.Handle is not { } hwnd || hwnd == IntPtr.Zero) return;
+        var hText = AllocUnicodeText(text);
+        if (hText == IntPtr.Zero) return;
+        var hMonitor = FmtExcludeMonitor != 0 ? AllocDword(1) : IntPtr.Zero;
+        var hHistory = FmtHistory != 0 ? AllocDword(0) : IntPtr.Zero;
+        var hCloud = FmtCloud != 0 ? AllocDword(0) : IntPtr.Zero;
+        var opened = false;
+        try
+        {
+            if (!OpenClipboard(hwnd)) return;
+            opened = true;
+            if (!EmptyClipboard()) return;
+            if (SetClipboardData(CF_UNICODETEXT, hText) == IntPtr.Zero) return;
+            hText = IntPtr.Zero;
+            TransferExclusionFormat(FmtExcludeMonitor, ref hMonitor);
+            TransferExclusionFormat(FmtHistory, ref hHistory);
+            TransferExclusionFormat(FmtCloud, ref hCloud);
+        }
+        finally
+        {
+            if (opened) CloseClipboard();
+            FreeIfOwned(hText);
+            FreeIfOwned(hMonitor);
+            FreeIfOwned(hHistory);
+            FreeIfOwned(hCloud);
+        }
+    }
+
+    private static string? ReadClipboardTextUnlocked()
+    {
+        var handle = GetClipboardData(CF_UNICODETEXT);
+        if (handle == IntPtr.Zero) return null;
+        var ptr = GlobalLock(handle);
+        if (ptr == IntPtr.Zero) return null;
+        try
+        {
+            return Marshal.PtrToStringUni(ptr);
+        }
+        finally
+        {
+            GlobalUnlock(handle);
+        }
+    }
+
+    private static IntPtr AllocUnicodeText(string text)
+    {
+        var byteCount = checked((nuint)((text.Length + 1) * sizeof(char)));
+        var hGlobal = GlobalAlloc(GMEM_MOVEABLE, byteCount);
+        if (hGlobal == IntPtr.Zero) return IntPtr.Zero;
+        var ptr = GlobalLock(hGlobal);
+        if (ptr == IntPtr.Zero) { GlobalFree(hGlobal); return IntPtr.Zero; }
+        try
+        {
+            Marshal.Copy(text.ToCharArray(), 0, ptr, text.Length);
+            Marshal.WriteInt16(ptr, text.Length * sizeof(char), 0);
+            return hGlobal;
+        }
+        finally
+        {
+            GlobalUnlock(hGlobal);
+        }
+    }
+
+    private static IntPtr AllocDword(int value)
+    {
+        var hGlobal = GlobalAlloc(GMEM_MOVEABLE, (nuint)sizeof(int));
+        if (hGlobal == IntPtr.Zero) return IntPtr.Zero;
+        var ptr = GlobalLock(hGlobal);
+        if (ptr == IntPtr.Zero) { GlobalFree(hGlobal); return IntPtr.Zero; }
+        try
+        {
+            Marshal.WriteInt32(ptr, value);
+            return hGlobal;
+        }
+        finally
+        {
+            GlobalUnlock(hGlobal);
+        }
+    }
+
+    private static void TransferExclusionFormat(uint format, ref IntPtr handle)
+    {
+        if (format != 0 && handle != IntPtr.Zero && SetClipboardData(format, handle) != IntPtr.Zero)
+            handle = IntPtr.Zero;
+    }
+
+    private static void FreeIfOwned(IntPtr handle)
+    {
+        if (handle != IntPtr.Zero) GlobalFree(handle);
+    }
+
+    private static void SendPasteWithBackspaces(int backspaces, ReadOnlySpan<char> trailing)
+    {
+        // A held Shift (typing capitals) would turn Backspace / Ctrl+V into Shift+Backspace / Ctrl+Shift+V.
+        var shift = new[] { 0xA0, 0xA1 }.Where(Down).Select(vk => (ushort)vk).ToList();
+        if (shift.Count == 0 && Down(VkShift)) shift.Add(VkShift);
+        var ctrl = Down(VkControl);
+        var inputs = new List<INPUT>((shift.Count + backspaces + 3 + trailing.Length) * 2);
+        foreach (var vk in shift) inputs.Add(Key(vk, 0, KEYEVENTF_KEYUP));
+        for (var i = 0; i < backspaces; i++) AddKey(inputs, 0x08, 0, 0);
+        if (!ctrl) inputs.Add(Key(VkControl, 0, 0));
+        AddKey(inputs, 0x56, 0, 0);
+        if (!ctrl) inputs.Add(Key(VkControl, 0, KEYEVENTF_KEYUP));
+        foreach (var vk in shift) inputs.Add(Key(vk, 0, 0));
+        foreach (var c in trailing)
+        {
+            if (c == '\n') AddKey(inputs, 0x0D, 0, 0);
+            else if (c == '\t') AddKey(inputs, 0x09, 0, 0);
+        }
+        Send(inputs);
+    }
+
+    private static INPUT Key(ushort vk, ushort scan, uint flags) => new()
+    {
+        type = INPUT_KEYBOARD,
+        u = new INPUTUNION { ki = new KEYBDINPUT { wVk = vk, wScan = scan, dwFlags = flags, dwExtraInfo = InjectedTag } },
+    };
 
     private static void AddKey(List<INPUT> list, ushort vk, ushort scan, uint flags)
     {
         foreach (var up in new[] { 0u, KEYEVENTF_KEYUP })
-            list.Add(new INPUT
-            {
-                type = INPUT_KEYBOARD,
-                u = new INPUTUNION { ki = new KEYBDINPUT { wVk = vk, wScan = scan, dwFlags = flags | up, dwExtraInfo = InjectedTag } },
-            });
+            list.Add(Key(vk, scan, flags | up));
     }
 
     /// <summary>Inserts text into the application the user was last working in.</summary>
@@ -314,7 +560,7 @@ public sealed class ImeController : IDisposable
         if (preedit.Length == 0 && _preedit.Length == 0) return;
         _preedit = preedit;
         var view = preedit.Length > 0 ? result : null;
-        _dispatcher.BeginInvoke(() => CandidatesChanged?.Invoke(view));
+        _dispatcher.BeginInvoke(() => { if (!_disposed) CandidatesChanged?.Invoke(view); });
     }
 
     private static char ToChar(KBDLLHOOKSTRUCT data, IntPtr window, bool shift, bool ctrl, bool alt)
