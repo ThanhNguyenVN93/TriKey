@@ -559,7 +559,11 @@ public partial class SettingsWindow : Window
                 MessageBox.Show(this, _ime.T("update.latest"), "TriKey");
                 return;
             }
-            if (MessageBox.Show(this, $"{_ime.T("update.available")}: {release.Version}", "TriKey",
+            var notes = UpdateService.FormatReleaseNotes(release.ReleaseNotes, _ime.Config.Language);
+            var prompt = string.IsNullOrEmpty(notes)
+                ? $"{_ime.T("update.available")}: {release.Version}"
+                : $"{_ime.T("update.available")}: {release.Version}\n\n{notes}";
+            if (MessageBox.Show(this, prompt, "TriKey",
                     MessageBoxButton.OKCancel) != MessageBoxResult.OK || _closed) return;
 
             var processPath = Compat.GetProcessPath();

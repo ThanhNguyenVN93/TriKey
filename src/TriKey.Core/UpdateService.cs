@@ -8,7 +8,7 @@ using System.Text.RegularExpressions;
 
 namespace TriKey.Core;
 
-public sealed record ReleaseInfo(Version Version, string ZipName, string ZipUrl, string ChecksumsUrl);
+public sealed record ReleaseInfo(Version Version, string ZipName, string ZipUrl, string ChecksumsUrl, string? ReleaseNotes = null);
 
 public sealed class UpdateService
 {
@@ -89,12 +89,31 @@ public sealed class UpdateService
                 if (name == zipName) zipUrl = url;
                 else if (name == "SHA256SUMS.txt") sumsUrl = url;
             }
-            return zipUrl is null || sumsUrl is null ? null : new ReleaseInfo(version, zipName, zipUrl, sumsUrl);
+            var body = root.TryGetProperty("body", out var bodyProp) && bodyProp.ValueKind == JsonValueKind.String
+                ? bodyProp.GetString()
+                : null;
+            return zipUrl is null || sumsUrl is null ? null : new ReleaseInfo(version, zipName, zipUrl, sumsUrl, body);
         }
         catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException)
         {
             return null;
         }
+    }
+
+    public static string FormatReleaseNotes(string? body, string language)
+    {
+        if (string.IsNullOrWhiteSpace(body)) return string.Empty;
+        var text = body.Trim();
+        var tag = string.Equals(language, "en", StringComparison.OrdinalIgnoreCase) ? "[EN]" : "[VI]";
+        var otherTag = tag == "[EN]" ? "[VI]" : "[EN]";
+        var start = text.IndexOf(tag, StringComparison.OrdinalIgnoreCase);
+        if (start >= 0)
+        {
+            start += tag.Length;
+            var end = text.IndexOf(otherTag, start, StringComparison.OrdinalIgnoreCase);
+            text = (end >= 0 ? text.Substring(start, end - start) : text.Substring(start)).Trim();
+        }
+        return text.Length > 800 ? text.Substring(0, 800).TrimEnd() + "..." : text;
     }
 
     private static bool Flag(JsonElement root, string name) =>
