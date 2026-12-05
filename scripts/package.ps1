@@ -29,6 +29,7 @@ if ($Runtime -eq "net48") {
         -c Release -f net48 -p:Version=$Version -p:DebugType=none -p:DebugSymbols=false `
         -m:1 --disable-build-servers -o $publishDir
     if ($LASTEXITCODE -ne 0) { throw "dotnet build (net48) failed with exit code $LASTEXITCODE" }
+    Copy-Item -Force (Join-Path $PSScriptRoot "install_net48.bat") (Join-Path $publishDir "install_net48.bat")
 } else {
     $scFlag = if ($SelfContained) { "true" } else { "false" }
     Write-Host "Publishing TriKey v$Version ($Runtime, self-contained=$scFlag)..." -ForegroundColor Cyan
