@@ -31,8 +31,11 @@ set "INSTALLER=%TEMP%\ndp48-web.exe"
 set "URL=https://go.microsoft.com/fwlink/?LinkId=2085155"
 
 echo Dang tai bo cai .NET Framework 4.8 tu Microsoft...
-powershell -NoProfile -ExecutionPolicy Bypass -Command "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; Invoke-WebRequest -Uri '%URL%' -OutFile '%INSTALLER%' -UseBasicParsing"
+bitsadmin /transfer TriKeyNet48 /download /priority high "%URL%" "%INSTALLER%" >nul 2>&1
 if %errorlevel% neq 0 (
+    powershell -NoProfile -ExecutionPolicy Bypass -Command "(New-Object System.Net.WebClient).DownloadFile('%URL%', '%INSTALLER%')" >nul 2>&1
+)
+if not exist "%INSTALLER%" (
     echo [LOI] Khong the tai bo cai tu dong ^(co the do thieu mang hoac Win 7 chua cap nhat TLS 1.2 / SHA-2^).
     echo Dang mo trang tai chinh thuc cua Microsoft...
     start "" "https://dotnet.microsoft.com/download/dotnet-framework/net48"
