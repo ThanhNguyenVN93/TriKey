@@ -1,5 +1,7 @@
+using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Security.Principal;
 using System.Text;
 using Microsoft.Win32;
 using TriKey.Core;
@@ -9,6 +11,38 @@ namespace TriKey.App.Services;
 internal static class StartupService
 {
     private const string RunKeyPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
+    private const string TaskName = "TriKey_AdminStartup";
+    public const string RunAsAdminArg = "--run-as-admin";
+    public const string RestartingArg = "--restarting";
+
+    public static bool IsAdministrator()
+    {
+        using var identity = WindowsIdentity.GetCurrent();
+        return new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator);
+    }
+
+    public static bool RestartAsAdmin(string? extraArgs = null)
+    {
+        var exePath = StartupManager.ResolveExecutablePath(Compat.GetProcessPath(), AppContext.BaseDirectory);
+        if (string.IsNullOrWhiteSpace(exePath)) return false;
+
+        try
+        {
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = exePath,
+                Arguments = extraArgs ?? string.Empty,
+                UseShellExecute = true,
+                Verb = "runas",
+            });
+            return true;
+        }
+        catch (System.ComponentModel.Win32Exception ex) when (ex.NativeErrorCode == 1223)
+        {
+            // User cancelled UAC prompt.
+            return false;
+        }
+    }
 
     private static string GetShortcutPath()
     {
@@ -20,21 +54,58 @@ internal static class StartupService
         return Path.Combine(folder, StartupManager.ShortcutFileName);
     }
 
-    public static StartupMethod SetEnabled(bool enabled)
+    public static StartupMethod SetEnabled(bool enabled, bool runAsAdmin = false, bool bypassUac = false)
     {
         var exePath = StartupManager.ResolveExecutablePath(Compat.GetProcessPath(), AppContext.BaseDirectory);
+        if (!enabled)
+        {
+            DeleteScheduledTask();
+            return StartupManager.SetEnabled(
+                false,
+                exePath,
+                p => WriteRegistry(p, string.Empty),
+                DeleteRegistry,
+                ReadRegistry,
+                p => WriteShortcut(p, string.Empty),
+                DeleteShortcut);
+        }
+
+        if (runAsAdmin && bypassUac)
+        {
+            if (string.IsNullOrWhiteSpace(exePath))
+                throw new InvalidOperationException("TriKey executable path could not be resolved for Windows startup.");
+
+            // Avoid launching twice if Registry or Startup shortcut existed previously.
+            StartupManager.SetEnabled(
+                false,
+                exePath,
+                p => WriteRegistry(p, string.Empty),
+                DeleteRegistry,
+                ReadRegistry,
+                p => WriteShortcut(p, string.Empty),
+                DeleteShortcut);
+
+            CreateScheduledTask(exePath);
+            return StartupMethod.Registry;
+        }
+
+        DeleteScheduledTask();
+        var args = runAsAdmin ? RunAsAdminArg : string.Empty;
         return StartupManager.SetEnabled(
-            enabled,
+            true,
             exePath,
-            WriteRegistry,
+            p => WriteRegistry(p, args),
             DeleteRegistry,
             ReadRegistry,
-            WriteShortcut,
+            p => WriteShortcut(p, args),
             DeleteShortcut);
     }
 
-    public static StartupMethod GetCurrentMethod() =>
-        StartupManager.GetMethod(HasRegistryEntry, () => File.Exists(GetShortcutPath()));
+    public static StartupMethod GetCurrentMethod()
+    {
+        if (HasScheduledTask()) return StartupMethod.Registry;
+        return StartupManager.GetMethod(HasRegistryEntry, () => File.Exists(GetShortcutPath()));
+    }
 
     private static string? ReadRegistry()
     {
@@ -44,11 +115,12 @@ internal static class StartupService
 
     private static bool HasRegistryEntry() => !string.IsNullOrWhiteSpace(ReadRegistry());
 
-    private static void WriteRegistry(string exePath)
+    private static void WriteRegistry(string exePath, string args)
     {
         using var key = Registry.CurrentUser.CreateSubKey(RunKeyPath)
             ?? throw new IOException("Unable to open HKCU Run registry key.");
-        key.SetValue(StartupManager.AppValueName, $"\"{exePath}\"");
+        var value = string.IsNullOrWhiteSpace(args) ? $"\"{exePath}\"" : $"\"{exePath}\" {args}";
+        key.SetValue(StartupManager.AppValueName, value);
     }
 
     private static void DeleteRegistry()
@@ -59,7 +131,7 @@ internal static class StartupService
         key?.DeleteValue(StartupManager.AppValueName, throwOnMissingValue: false);
     }
 
-    private static void WriteShortcut(string exePath)
+    private static void WriteShortcut(string exePath, string args)
     {
         var linkPath = GetShortcutPath();
         var dir = Path.GetDirectoryName(linkPath)
@@ -70,6 +142,7 @@ internal static class StartupService
         try
         {
             link.SetPath(exePath);
+            if (!string.IsNullOrWhiteSpace(args)) link.SetArguments(args);
             link.SetWorkingDirectory(Path.GetDirectoryName(exePath) ?? "");
             link.SetDescription("TriKey 3-in-1 IME");
             link.SetIconLocation(exePath, 0);
@@ -78,6 +151,72 @@ internal static class StartupService
         finally
         {
             if (Marshal.IsComObject(link)) Marshal.ReleaseComObject(link);
+        }
+    }
+
+    private static bool HasScheduledTask()
+    {
+        try
+        {
+            using var proc = Process.Start(new ProcessStartInfo
+            {
+                FileName = "schtasks.exe",
+                Arguments = $"/Query /TN \"{TaskName}\"",
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+            });
+            proc?.WaitForExit(3000);
+            return proc?.ExitCode == 0;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static void CreateScheduledTask(string exePath)
+    {
+        var args = $"/Create /TN \"{TaskName}\" /TR \"\\\"{exePath}\\\"\" /SC ONLOGON /RL HIGHEST /F";
+        using var proc = Process.Start(new ProcessStartInfo
+        {
+            FileName = "schtasks.exe",
+            Arguments = args,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        }) ?? throw new IOException("Unable to start schtasks.exe.");
+        proc.WaitForExit(5000);
+        if (proc.ExitCode != 0)
+        {
+            var err = proc.StandardError.ReadToEnd().Trim();
+            throw new UnauthorizedAccessException(string.IsNullOrEmpty(err)
+                ? "Administrator privileges are required to create the startup task."
+                : err);
+        }
+    }
+
+    private static void DeleteScheduledTask()
+    {
+        if (!HasScheduledTask()) return;
+        try
+        {
+            using var proc = Process.Start(new ProcessStartInfo
+            {
+                FileName = "schtasks.exe",
+                Arguments = $"/Delete /TN \"{TaskName}\" /F",
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+            });
+            proc?.WaitForExit(3000);
+        }
+        catch
+        {
+            // Best-effort cleanup.
         }
     }
 

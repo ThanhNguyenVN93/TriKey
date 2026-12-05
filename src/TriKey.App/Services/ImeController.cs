@@ -52,7 +52,7 @@ public sealed class ImeController : IDisposable
         Router = new ModeRouter(Config);
         Vietnamese = new VietnameseEngine(Config.Vi, Config.Macros);
         var userDb = Path.Combine(Path.GetDirectoryName(_configManager.ConfigPath)!, "userdb.json");
-        Chinese = new ChineseEngine(Config.Zh, userDb);
+        _userDbPath = userDb;
         Router.ModeChanged += mode =>
         {
             if (!_disposed && Config.BeepOnModeSwitch)
@@ -65,10 +65,39 @@ public sealed class ImeController : IDisposable
         _timer.Tick += (_, _) => PollForeground();
     }
 
+    private readonly string _userDbPath;
+    private ChineseEngine? _chinese;
+
     public AppConfig Config { get; }
     public ModeRouter Router { get; }
     public VietnameseEngine Vietnamese { get; }
-    public ChineseEngine Chinese { get; }
+    public ChineseEngine Chinese => _chinese ??= new ChineseEngine(Config.Zh, _userDbPath);
+
+    public void UnloadChineseIfDisabled()
+    {
+        if (!Config.EnableChinese && _chinese is not null)
+        {
+            _chinese = null;
+            TrimMemory();
+        }
+    }
+
+    public static void TrimMemory()
+    {
+        try
+        {
+            GC.Collect(GC.MaxGeneration, GCCollectionMode.Optimized, blocking: false);
+            using var proc = Process.GetCurrentProcess();
+            SetProcessWorkingSetSize(proc.Handle, (IntPtr)(-1), (IntPtr)(-1));
+        }
+        catch
+        {
+            // Best-effort memory trim.
+        }
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool SetProcessWorkingSetSize(IntPtr hProcess, IntPtr dwMinimumWorkingSetSize, IntPtr dwMaximumWorkingSetSize);
 
     /// <summary>The last foreground window belonging to another process.</summary>
     public IntPtr LastExternalWindow { get; private set; }
@@ -157,10 +186,12 @@ public sealed class ImeController : IDisposable
         ConfigChanged?.Invoke();
     }
 
-    public void SetStartWithWindows(bool enabled)
+    public void SetStartWithWindows(bool enabled, bool runAsAdmin = false, bool bypassUac = false)
     {
-        StartupService.SetEnabled(enabled);
+        StartupService.SetEnabled(enabled, runAsAdmin, bypassUac);
         Config.StartWithWindows = enabled;
+        Config.RunAsAdmin = runAsAdmin;
+        Config.BypassUacOnStartup = bypassUac;
     }
 
     public StartupMethod GetStartupMethod() => StartupService.GetCurrentMethod();

@@ -38,7 +38,7 @@ public sealed class ModeRouter
         SetMode(CurrentMode switch
         {
             InputMode.EN => InputMode.VI,
-            InputMode.VI => InputMode.ZH,
+            InputMode.VI => _config.EnableChinese ? InputMode.ZH : InputMode.EN,
             _ => InputMode.EN,
         });
         return CurrentMode;
@@ -46,6 +46,7 @@ public sealed class ModeRouter
 
     public void SetMode(InputMode mode)
     {
+        if (!_config.EnableChinese && mode == InputMode.ZH) mode = InputMode.EN;
         if (mode == CurrentMode) return;
         CurrentMode = mode;
         ModeChanged?.Invoke(mode);

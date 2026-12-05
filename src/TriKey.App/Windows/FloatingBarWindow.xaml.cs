@@ -55,6 +55,7 @@ public partial class FloatingBarWindow : Window
             if ((string)button.Tag == mode.ToString()) button.SetResourceReference(BackgroundProperty, "AccentBrush");
             else button.SetResourceReference(BackgroundProperty, "ElevatedBrush");
         }
+        ZhButton.Visibility = _ime.Config.EnableChinese ? Visibility.Visible : Visibility.Collapsed;
         var compact = _ime.Config.CompactFloatingBar;
         PunctuationButton.Content = _ime.Config.Zh.ZhPunctuation ? "，。" : ",.";
         PunctuationButton.ToolTip = _ime.T("bar.punctuation");

@@ -4,7 +4,62 @@
         Width="620" SizeToContent="Height" ResizeMode="CanMinimize" WindowStartupLocation="CenterScreen"
         Icon="pack://application:,,,/TriKey;component/Assets/trikey.ico"
         Background="{DynamicResource BackgroundBrush}" Foreground="{DynamicResource TextBrush}">
-    <StackPanel Margin="10">
+    <Window.Resources>
+        <Style TargetType="GroupBox">
+            <Setter Property="Margin" Value="0,0,0,8"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="GroupBox">
+                        <Border Background="{DynamicResource ElevatedBrush}"
+                                BorderBrush="{DynamicResource BorderBrush}"
+                                BorderThickness="1" CornerRadius="8" Padding="10,8">
+                            <StackPanel>
+                                <ContentPresenter ContentSource="Header"
+                                                  TextElement.FontWeight="SemiBold"
+                                                  TextElement.FontSize="12.5"
+                                                  Margin="0,0,0,6"/>
+                                <ContentPresenter/>
+                            </StackPanel>
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style TargetType="CheckBox">
+            <Setter Property="Foreground" Value="{DynamicResource TextBrush}"/>
+            <Setter Property="Margin" Value="0,3"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
+        </Style>
+        <Style TargetType="Button">
+            <Setter Property="Padding" Value="12,5"/>
+            <Setter Property="Margin" Value="4,0,0,0"/>
+            <Setter Property="Background" Value="{DynamicResource ElevatedBrush}"/>
+            <Setter Property="Foreground" Value="{DynamicResource TextBrush}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd" Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="6" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Opacity" Value="0.88"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Bd" Property="Opacity" Value="0.75"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+    <StackPanel Margin="12">
         <GroupBox x:Name="ControlGroup" Foreground="{DynamicResource TextBrush}">
             <Grid Margin="6">
                 <Grid.ColumnDefinitions>
@@ -31,8 +86,10 @@
         <DockPanel Margin="0,8,0,0">
             <Button x:Name="ExpandButton" DockPanel.Dock="Left" Click="OnToggleExpanded"/>
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                <Button x:Name="DonateButton" Click="OnDonate"/>
+                <Button x:Name="FeedbackButton" Click="OnFeedback"/>
                 <Button x:Name="UpdateButton" Click="OnCheckUpdates"/>
-                <Button x:Name="SaveButton" Click="OnSave"/>
+                <Button x:Name="SaveButton" Click="OnSave" Background="{DynamicResource AccentBrush}" Foreground="White" FontWeight="SemiBold" BorderThickness="0"/>
                 <Button x:Name="CancelButton" Click="OnCancel"/>
             </StackPanel>
         </DockPanel>
@@ -62,8 +119,13 @@
                         </GroupBox>
                         <GroupBox x:Name="SystemGroup" Foreground="{DynamicResource TextBrush}">
                             <StackPanel Margin="6">
-                                <CheckBox x:Name="StartupCheck"/>
+                                <CheckBox x:Name="StartupCheck" Checked="OnStartupOptionChanged" Unchecked="OnStartupOptionChanged"/>
+                                <CheckBox x:Name="RunAsAdminCheck" Margin="18,2,0,0" Checked="OnStartupOptionChanged" Unchecked="OnStartupOptionChanged"/>
+                                <CheckBox x:Name="BypassUacCheck" Margin="36,2,0,0"/>
                                 <CheckBox x:Name="ShowOnStartupCheck"/>
+                                <CheckBox x:Name="HideBarCheck"/>
+                                <CheckBox x:Name="EnableZhCheck"/>
+                                <CheckBox x:Name="AutoUpdateCheck"/>
                                 <CheckBox x:Name="BeepCheck"/>
                                 <CheckBox x:Name="NotifyCheck"/>
                                 <CheckBox x:Name="DarkCheck"/>

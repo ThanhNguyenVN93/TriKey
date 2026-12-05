@@ -576,8 +576,11 @@ public sealed class VietnameseEngine : IEngine
 
     private string Encode(string text) => _settings.Charset switch
     {
+        ViCharset.UnicodeCompound => TextConverter.UnicodeToCompound(text),
         ViCharset.TCVN3 => TextConverter.UnicodeToTcvn(text),
         ViCharset.VNIWindows => TextConverter.UnicodeToVni(text),
+        ViCharset.CP1258 => TextConverter.UnicodeToCp1258(text),
+        ViCharset.VIQR => TextConverter.UnicodeToViqr(text),
         _ => text,
     };
 }

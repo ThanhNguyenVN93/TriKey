@@ -42,6 +42,9 @@ public partial class SettingsWindow : Window
         BeepCheck.IsChecked = c.BeepOnModeSwitch;
         NotifyCheck.IsChecked = c.ShowModeNotification;
         ShowOnStartupCheck.IsChecked = c.ShowSettingsOnStartup;
+        HideBarCheck.IsChecked = c.HideFloatingBar;
+        EnableZhCheck.IsChecked = c.EnableChinese;
+        AutoUpdateCheck.IsChecked = c.AutoUpdate;
         Fill(HotkeyBox, ["Ctrl+Space", "Ctrl+Shift", "Alt+Z"], c.Hotkey);
         Fill(LanguageBox, ["vi", "en"], c.Language);
         Fill(QuickHotkeyBox, ["Ctrl+.", "Ctrl+Alt+E", "Alt+E", "Off"], c.QuickToolsHotkey);
@@ -51,6 +54,9 @@ public partial class SettingsWindow : Window
         Fill(PageSizeBox, [5, 6, 7, 8, 9], Compat.Clamp(c.Zh.PageSize, 5, 9));
         var startupMethod = ime.GetStartupMethod();
         StartupCheck.IsChecked = startupMethod != StartupMethod.Disabled;
+        RunAsAdminCheck.IsChecked = c.RunAsAdmin;
+        BypassUacCheck.IsChecked = c.BypassUacOnStartup;
+        UpdateStartupOptionStates();
         StartupCheck.ToolTip = startupMethod switch
         {
             StartupMethod.Registry => "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run",
@@ -182,10 +188,15 @@ public partial class SettingsWindow : Window
         BeepCheck.Content = t("general.beep");
         NotifyCheck.Content = t("general.notify");
         ShowOnStartupCheck.Content = t("general.showonstartup");
+        HideBarCheck.Content = t("general.hidebar");
+        EnableZhCheck.Content = t("general.enablezh");
+        AutoUpdateCheck.Content = t("general.autoupdate");
         HotkeyLabel.Text = t("wizard.hotkey");
         LanguageLabel.Text = t("general.language");
         QuickHotkeyLabel.Text = t("settings.quickhotkey");
         StartupCheck.Content = t("general.startup");
+        RunAsAdminCheck.Content = t("general.runasadmin");
+        BypassUacCheck.Content = t("general.bypassuac");
         DarkCheck.Content = t("general.darkmode");
         AppAwareCheck.Content = t("general.appaware");
         CharsetLabel.Text = t("vi.charset");
@@ -208,6 +219,8 @@ public partial class SettingsWindow : Window
         AddRuleButton.Content = AddMacroButton.Content = AddWordButton.Content = t("common.add");
         RemoveRuleButton.Content = RemoveMacroButton.Content = t("common.remove");
         UpdateButton.Content = t("update.check");
+        FeedbackButton.Content = t("menu.feedback");
+        DonateButton.Content = t("menu.donate");
         SaveButton.Content = t("common.save");
         CancelButton.Content = t("common.cancel");
     }
@@ -370,29 +383,102 @@ public partial class SettingsWindow : Window
         c.Zh.PageSize = (int)PageSizeBox.SelectedItem;
         c.Zh.Traditional = TraditionalCheck.IsChecked == true;
         c.Zh.ZhPunctuation = PunctuationCheck.IsChecked == true;
-        try
+        var startWithWindows = StartupCheck.IsChecked == true;
+        var runAsAdmin = startWithWindows && RunAsAdminCheck.IsChecked == true;
+        var bypassUac = runAsAdmin && BypassUacCheck.IsChecked == true;
+        var needsElevationRestart = runAsAdmin && !StartupService.IsAdministrator();
+
+        if (needsElevationRestart)
         {
-            _ime.SetStartWithWindows(StartupCheck.IsChecked == true);
+            if (!bypassUac)
+            {
+                try { _ime.SetStartWithWindows(startWithWindows, runAsAdmin, false); }
+                catch (Exception ex) when (ex is UnauthorizedAccessException or System.Security.SecurityException or IOException
+                    or InvalidOperationException or AggregateException or System.Runtime.InteropServices.COMException)
+                {
+                    MessageBox.Show(this, ex.Message, "TriKey");
+                }
+            }
+            else
+            {
+                c.StartWithWindows = startWithWindows;
+                c.RunAsAdmin = runAsAdmin;
+                c.BypassUacOnStartup = bypassUac;
+            }
         }
-        catch (Exception ex) when (ex is UnauthorizedAccessException or System.Security.SecurityException or IOException
-            or InvalidOperationException or AggregateException or System.Runtime.InteropServices.COMException)
+        else
         {
-            MessageBox.Show(this, ex.Message, "TriKey");
+            try
+            {
+                _ime.SetStartWithWindows(startWithWindows, runAsAdmin, bypassUac);
+            }
+            catch (Exception ex) when (ex is UnauthorizedAccessException or System.Security.SecurityException or IOException
+                or InvalidOperationException or AggregateException or System.Runtime.InteropServices.COMException)
+            {
+                MessageBox.Show(this, ex.Message, "TriKey");
+            }
         }
         c.Vi.UseClipboardForUnicode = ClipboardCheck.IsChecked == true;
         c.Vi.FixBrowserSuggest = FixBrowserSuggestCheck.IsChecked == true;
         c.BeepOnModeSwitch = BeepCheck.IsChecked == true;
         c.ShowModeNotification = NotifyCheck.IsChecked == true;
         c.ShowSettingsOnStartup = ShowOnStartupCheck.IsChecked == true;
+        c.HideFloatingBar = HideBarCheck.IsChecked == true;
+        c.EnableChinese = EnableZhCheck.IsChecked == true;
+        c.AutoUpdate = AutoUpdateCheck.IsChecked == true;
         _ime.ResetEngines();
         _ime.SaveConfig();
         // Only when the user picked a different mode; app rules may have switched it meanwhile.
         var mode = (InputMode)ModeBox.SelectedItem;
         if (mode != _initialMode) _ime.Router.SetMode(mode);
         Close();
+        if (needsElevationRestart)
+        {
+            ((App)Application.Current).RestartAsAdmin();
+        }
+    }
+
+    private void OnDonate(object sender, RoutedEventArgs e)
+    {
+        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("http://nguyenthanhdev.com/donate")
+        {
+            UseShellExecute = true,
+        });
+        if (!_ime.Config.DonateThanked)
+        {
+            _ime.Config.DonateThanked = true;
+            _ime.SaveConfig();
+            MessageBox.Show(this, _ime.T("donate.thanks"), "TriKey");
+        }
+    }
+
+    private void OnFeedback(object sender, RoutedEventArgs e)
+    {
+        var repository = Assembly.GetExecutingAssembly().GetCustomAttributes<AssemblyMetadataAttribute>()
+            .FirstOrDefault(a => a.Key == "UpdateRepository")?.Value?.Split('/');
+        if (repository is not [var owner, var name])
+        {
+            MessageBox.Show(this, _ime.Config.Language == "en"
+                ? "No repository is configured for this build."
+                : "Bản dựng này chưa cấu hình kho lưu trữ.", "TriKey");
+            return;
+        }
+        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo($"https://github.com/{owner}/{name}/issues")
+        {
+            UseShellExecute = true,
+        });
     }
 
     public void CheckUpdatesFromTray() => OnCheckUpdates(UpdateButton, new RoutedEventArgs());
+
+    private void OnStartupOptionChanged(object sender, RoutedEventArgs e) => UpdateStartupOptionStates();
+
+    private void UpdateStartupOptionStates()
+    {
+        var startupEnabled = StartupCheck.IsChecked == true;
+        RunAsAdminCheck.IsEnabled = startupEnabled;
+        BypassUacCheck.IsEnabled = startupEnabled && RunAsAdminCheck.IsChecked == true;
+    }
 
     private void OnCancel(object sender, RoutedEventArgs e) => Close();
 

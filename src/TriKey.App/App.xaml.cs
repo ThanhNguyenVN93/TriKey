@@ -28,11 +28,28 @@ public partial class App : Application
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
-        _mutex = new Mutex(initiallyOwned: true, @"Local\TriKey.SingleInstance", out var created);
-        if (!created)
+
+        if (e.Args.Contains(StartupService.RunAsAdminArg, StringComparer.OrdinalIgnoreCase)
+            && !StartupService.IsAdministrator())
         {
+            StartupService.RestartAsAdmin(StartupService.RestartingArg);
+            Shutdown();
+            return;
+        }
+
+        var isRestarting = e.Args.Contains(StartupService.RestartingArg, StringComparer.OrdinalIgnoreCase);
+        bool created = false;
+        for (int attempt = 0; attempt < (isRestarting ? 20 : 1); attempt++)
+        {
+            _mutex = new Mutex(initiallyOwned: true, @"Local\TriKey.SingleInstance", out created);
+            if (created) break;
             _mutex.Dispose();
             _mutex = null;
+            if (isRestarting) Thread.Sleep(100);
+        }
+
+        if (!created)
+        {
             Shutdown();
             return;
         }
@@ -42,6 +59,11 @@ public partial class App : Application
         try
         {
             _ime = new ImeController();
+            if (StartupService.IsAdministrator() && _ime.Config.StartWithWindows && _ime.Config.RunAsAdmin && _ime.Config.BypassUacOnStartup)
+            {
+                try { _ime.SetStartWithWindows(true, true, true); }
+                catch { /* Best-effort sync of scheduled task after elevation. */ }
+            }
             ThemeManager.Apply(_ime.Config.DarkMode);
             _candidates = new CandidateWindow(_ime);
             _bar = new FloatingBarWindow(_ime, ShowQuickTools, ShowSettings);
@@ -49,15 +71,81 @@ public partial class App : Application
             _ime.ModeChanged += OnModeChanged;
             _ime.ConfigChanged += OnConfigChanged;
             _ime.QuickToolsRequested += ToggleQuickTools;
-            _bar.Show();
+            if (!_ime.Config.HideFloatingBar) _bar.Show();
             _ime.Start();
             if (_ime.Config.ShowSettingsOnStartup) ShowSettings();
             if (!_ime.Config.WizardCompleted) ShowWizard();
+            if (!_ime.Config.ShowSettingsOnStartup && _ime.Config.WizardCompleted)
+                ImeController.TrimMemory();
+            if (_ime.Config.AutoUpdate)
+                _ = CheckSilentUpdateAsync();
         }
         catch (Exception ex)
         {
             MessageBox.Show(ex.Message, "TriKey", MessageBoxButton.OK, MessageBoxImage.Error);
             Shutdown(1);
+        }
+    }
+
+    public bool RestartAsAdmin()
+    {
+        try { _mutex?.ReleaseMutex(); } catch { }
+        _mutex?.Dispose();
+        _mutex = null;
+
+        if (StartupService.RestartAsAdmin(StartupService.RestartingArg))
+        {
+            Shutdown();
+            return true;
+        }
+
+        _mutex = new Mutex(initiallyOwned: true, @"Local\TriKey.SingleInstance", out _);
+        return false;
+    }
+
+    private static async Task CheckSilentUpdateAsync()
+    {
+        string? staging = null;
+        try
+        {
+            await Task.Delay(5000);
+            var processPath = Compat.GetProcessPath();
+            if (string.IsNullOrEmpty(processPath)
+                || !string.Equals(Path.GetFileName(processPath), UpdateService.ExeName, StringComparison.OrdinalIgnoreCase))
+                return;
+
+            var assembly = System.Reflection.Assembly.GetExecutingAssembly();
+            var repository = assembly.GetCustomAttributes(typeof(System.Reflection.AssemblyMetadataAttribute), false)
+                .OfType<System.Reflection.AssemblyMetadataAttribute>()
+                .FirstOrDefault(a => a.Key == "UpdateRepository")?.Value?.Split('/');
+            if (repository is not [var owner, var name]) return;
+
+            var currentVersion = UpdateService.ParseVersion(
+                assembly.GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false)
+                    .OfType<System.Reflection.AssemblyInformationalVersionAttribute>()
+                    .FirstOrDefault()?.InformationalVersion)
+                ?? assembly.GetName().Version
+                ?? new Version(1, 0, 0);
+
+            var service = new UpdateService(owner, name);
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            var release = await service.CheckForUpdateAsync(currentVersion, cts.Token);
+            if (release is null) return;
+
+            staging = Path.Combine(Path.GetTempPath(), "TriKey-update-" + Guid.NewGuid().ToString("N"));
+            var staged = await service.DownloadAsync(release, staging, cts.Token);
+            UpdateService.ApplyStagedUpdate(staged, processPath!);
+        }
+        catch
+        {
+            // Silent background update: ignore network/filesystem errors.
+        }
+        finally
+        {
+            if (staging is not null)
+            {
+                try { Directory.Delete(staging, recursive: true); } catch { }
+            }
         }
     }
 
@@ -84,6 +172,7 @@ public partial class App : Application
             Visible = true
         };
         _tray.DoubleClick += (_, _) => ShowSettings();
+        if (!_ime.Config.EnableChinese) _ime.UnloadChineseIfDisabled();
         BuildTrayMenu();
         UpdateTray();
     }
@@ -113,10 +202,10 @@ public partial class App : Application
         using var brush = new Drawing.SolidBrush(bg);
         g.FillPath(brush, path);
 
-        var label = mode switch { InputMode.VI => "VI", InputMode.ZH => "中", _ => "EN" };
-        using var font = new Drawing.Font("Segoe UI", mode == InputMode.ZH ? 18f : 15f, Drawing.FontStyle.Bold, Drawing.GraphicsUnit.Pixel);
+        var label = mode switch { InputMode.VI => "V", InputMode.ZH => "中", _ => "E" };
+        using var font = new Drawing.Font("Segoe UI", mode == InputMode.ZH ? 20f : 23f, Drawing.FontStyle.Bold, Drawing.GraphicsUnit.Pixel);
         using var sf = new Drawing.StringFormat { Alignment = Drawing.StringAlignment.Center, LineAlignment = Drawing.StringAlignment.Center };
-        g.DrawString(label, font, Drawing.Brushes.White, new Drawing.RectangleF(0, 1, 32, 31), sf);
+        g.DrawString(label, font, Drawing.Brushes.White, new Drawing.RectangleF(0, 0, 32, 32), sf);
 
         var hIcon = bmp.GetHicon();
         try
@@ -142,13 +231,22 @@ public partial class App : Application
     {
         var menu = new Forms.ContextMenuStrip();
         foreach (var mode in Compat.GetEnumValues<InputMode>())
+        {
+            if (mode == InputMode.ZH && !_ime!.Config.EnableChinese) continue;
             menu.Items.Add(mode.ToString(), null, (_, _) => _ime!.Router.SetMode(mode)).Tag = mode;
+        }
+        menu.Items.Add(new Forms.ToolStripMenuItem(_ime.T("general.hidebar"), null,
+            (_, _) => ApplyTrayChange(() => _ime.Config.HideFloatingBar = !_ime.Config.HideFloatingBar))
+        { Checked = _ime.Config.HideFloatingBar });
         menu.Items.Add(new Forms.ToolStripSeparator());
 
         var hotkey = _ime!.Config.QuickToolsHotkey;
         var quickTools = hotkey == "Off" ? _ime.T("menu.quicktools") : $"{_ime.T("menu.quicktools")} ({hotkey})";
         menu.Items.Add(quickTools, null, (_, _) => ShowQuickTools());
         menu.Items.Add(_ime.T("menu.converter"), null, (_, _) => ShowQuickTools(QuickToolsTab.Converter));
+        menu.Items.Add(new Forms.ToolStripMenuItem(_ime.T("general.hidebar"), null,
+            (_, _) => ApplyTrayChange(() => _ime.Config.HideFloatingBar = !_ime.Config.HideFloatingBar))
+        { Checked = _ime.Config.HideFloatingBar });
         menu.Items.Add(new Forms.ToolStripSeparator());
 
         menu.Items.Add(new Forms.ToolStripMenuItem(_ime.T("vi.spellcheck"), null,
@@ -173,8 +271,11 @@ public partial class App : Application
         foreach (var (cs, label) in new[]
         {
             (ViCharset.Unicode, _ime.T("vi.charset") == "Bảng mã" ? "Unicode dựng sẵn" : "Unicode"),
+            (ViCharset.UnicodeCompound, _ime.T("vi.charset") == "Bảng mã" ? "Unicode tổ hợp" : "Unicode Compound"),
             (ViCharset.TCVN3, "TCVN3 (ABC)"),
             (ViCharset.VNIWindows, "VNI Windows"),
+            (ViCharset.CP1258, "Vietnamese Locale CP 1258"),
+            (ViCharset.VIQR, "VIQR"),
         })
         {
             var c = cs;
@@ -193,6 +294,9 @@ public partial class App : Application
         { Checked = _ime.Config.Zh.ZhPunctuation });
         menu.Items.Add(zhMenu);
 
+        menu.Items.Add(new Forms.ToolStripMenuItem(_ime.T("general.hidebar"), null,
+            (_, _) => ApplyTrayChange(() => _ime.Config.HideFloatingBar = !_ime.Config.HideFloatingBar))
+        { Checked = _ime.Config.HideFloatingBar });
         menu.Items.Add(new Forms.ToolStripSeparator());
         _boldMenuFont ??= new Drawing.Font(menu.Font, Drawing.FontStyle.Bold);
         menu.Items.Add(new Forms.ToolStripMenuItem($"{_ime.T("menu.settings")} ({_ime.Config.Hotkey})", null,
@@ -200,6 +304,9 @@ public partial class App : Application
         menu.Items.Add(_ime.T("menu.guide"), null, (_, _) => ShowQuickTools(QuickToolsTab.Guide));
         menu.Items.Add(_ime.T("wizard.title"), null, (_, _) => ShowWizard());
         menu.Items.Add(_ime.T("update.check"), null, (_, _) => { ShowSettings(); _settings?.CheckUpdatesFromTray(); });
+        menu.Items.Add(new Forms.ToolStripMenuItem(_ime.T("general.hidebar"), null,
+            (_, _) => ApplyTrayChange(() => _ime.Config.HideFloatingBar = !_ime.Config.HideFloatingBar))
+        { Checked = _ime.Config.HideFloatingBar });
         menu.Items.Add(new Forms.ToolStripSeparator());
         menu.Items.Add(_ime.T("menu.exit"), null, (_, _) => Shutdown());
 
@@ -242,6 +349,11 @@ public partial class App : Application
     private void OnConfigChanged()
     {
         ThemeManager.Apply(_ime!.Config.DarkMode);
+        if (!_ime.Config.EnableChinese && _ime.Router.CurrentMode == InputMode.ZH)
+            _ime.Router.SetMode(InputMode.VI);
+        if (_ime.Config.HideFloatingBar) _bar?.Hide();
+        else _bar?.Show();
+        if (!_ime.Config.EnableChinese) _ime.UnloadChineseIfDisabled();
         BuildTrayMenu();
         UpdateTray();
     }

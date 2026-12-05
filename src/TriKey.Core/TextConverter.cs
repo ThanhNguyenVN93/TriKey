@@ -269,6 +269,62 @@ public static class TextConverter
         return SafeNormalize(sb.ToString(), NormalizationForm.FormC);
     }
 
+    public static string UnicodeToCompound(string text) =>
+        string.IsNullOrEmpty(text) ? text : text.Normalize(NormalizationForm.FormD);
+
+    public static string UnicodeToCp1258(string text)
+    {
+        if (string.IsNullOrEmpty(text)) return text;
+        // CP1258 keeps precomposed base vowels (ă, â, ê, ô, ơ, ư, đ) and separates only the 5 tone marks.
+        var nfd = text.Normalize(NormalizationForm.FormD);
+        var sb = new StringBuilder(nfd.Length);
+        var pendingTone = '\0';
+        foreach (var ch in nfd)
+        {
+            if (ch is '\u0300' or '\u0301' or '\u0303' or '\u0309' or '\u0323')
+            {
+                pendingTone = ch;
+                continue;
+            }
+            if (pendingTone != '\0' && ch is not ('\u0302' or '\u0306' or '\u031B'))
+            {
+                var composed = sb.ToString().Normalize(NormalizationForm.FormC);
+                sb.Clear();
+                sb.Append(composed);
+                sb.Append(pendingTone);
+                pendingTone = '\0';
+            }
+            sb.Append(ch);
+        }
+        var result = sb.ToString().Normalize(NormalizationForm.FormC);
+        return pendingTone != '\0' ? result + pendingTone : result;
+    }
+
+    public static string UnicodeToViqr(string text)
+    {
+        if (string.IsNullOrEmpty(text)) return text;
+        var nfd = text.Normalize(NormalizationForm.FormD);
+        var sb = new StringBuilder(nfd.Length * 2);
+        foreach (var ch in nfd)
+        {
+            sb.Append(ch switch
+            {
+                'đ' => "dd",
+                'Đ' => "DD",
+                '\u0306' => "(",
+                '\u0302' => "^",
+                '\u031B' => "+",
+                '\u0301' => "'",
+                '\u0300' => "`",
+                '\u0309' => "?",
+                '\u0303' => "~",
+                '\u0323' => ".",
+                _ => ch.ToString(),
+            });
+        }
+        return sb.ToString();
+    }
+
     public static string ToUpperCase(string text) =>
         string.IsNullOrEmpty(text) ? text : text.ToUpper(CultureInfo.CurrentCulture);
 

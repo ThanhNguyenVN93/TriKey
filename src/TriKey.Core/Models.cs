@@ -2,7 +2,7 @@ namespace TriKey.Core;
 
 public enum InputMode { EN, VI, ZH }
 public enum ViInputMethod { Telex, VNI, VIQR }
-public enum ViCharset { Unicode, TCVN3, VNIWindows }
+public enum ViCharset { Unicode, UnicodeCompound, TCVN3, VNIWindows, CP1258, VIQR }
 
 /// <summary>A key press. VkCode is the Windows virtual-key code; Char is the produced character or '\0'.</summary>
 public sealed record KeyEvent(int VkCode, char Char, bool IsShift = false, bool IsCtrl = false, bool IsAlt = false);
@@ -61,10 +61,16 @@ public sealed class AppConfig
     public string QuickToolsHotkey { get; set; } = "Ctrl+.";
     public List<string> RecentQuickItems { get; set; } = [];
     public bool StartWithWindows { get; set; }
+    public bool RunAsAdmin { get; set; }
+    public bool BypassUacOnStartup { get; set; }
     public bool AppAwareMode { get; set; } = true;
     public bool DarkMode { get; set; } = true;
     public string Language { get; set; } = "vi";
     public bool CompactFloatingBar { get; set; }
+    public bool HideFloatingBar { get; set; }
+    public bool EnableChinese { get; set; } = true;
+    public bool DonateThanked { get; set; }
+    public bool AutoUpdate { get; set; } = true;
     public bool WizardCompleted { get; set; }
     public bool BeepOnModeSwitch { get; set; }
     public bool ShowModeNotification { get; set; }
