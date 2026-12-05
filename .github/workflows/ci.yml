@@ -25,5 +25,8 @@ jobs:
       - name: Build App (Release)
         run: dotnet build src/TriKey.App/TriKey.App.csproj -c Release --no-restore
 
-      - name: Run Tests (Release)
-        run: dotnet run --project tests/TriKey.Tests/TriKey.Tests.csproj -c Release
+      - name: Run Tests (Release - net10.0)
+        run: dotnet run --project tests/TriKey.Tests/TriKey.Tests.csproj -c Release --framework net10.0
+
+      - name: Run Tests (Release - net48)
+        run: dotnet run --project tests/TriKey.Tests/TriKey.Tests.csproj -c Release --framework net48
