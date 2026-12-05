@@ -410,13 +410,18 @@ string SimulateTyping(IEngine engine, string keys)
     Assert(!UpdateService.IsNewer(new Version(1, 2, 3), new Version(1, 2, 3)), "Update.IsNewer_EqualFalse");
 
     var updater = new UpdateService("example-owner", "frm_trikey");
-    var validJson = """
+#if NETFRAMEWORK
+    const string expectedArch = "net48";
+#else
+    var expectedArch = Environment.Is64BitProcess ? "win-x64" : "win-x86";
+#endif
+    var validJson = $$"""
     {
       "tag_name": "v1.2.0",
       "draft": false,
       "prerelease": false,
       "assets": [
-        { "name": "TriKey-v1.2.0-net48.zip", "browser_download_url": "https://github.com/example-owner/frm_trikey/releases/download/v1.2.0/TriKey-v1.2.0-net48.zip" },
+        { "name": "TriKey-v1.2.0-{{expectedArch}}.zip", "browser_download_url": "https://github.com/example-owner/frm_trikey/releases/download/v1.2.0/TriKey-v1.2.0-{{expectedArch}}.zip" },
         { "name": "SHA256SUMS.txt", "browser_download_url": "https://github.com/example-owner/frm_trikey/releases/download/v1.2.0/SHA256SUMS.txt" }
       ]
     }
@@ -430,13 +435,13 @@ string SimulateTyping(IEngine engine, string keys)
     Assert(updater.ParseRelease(ssrfJson) is null, "Update.ParseRelease_BlockUntrustedUrl");
 
     var traversalJson = validJson.Replace(
-        "https://github.com/example-owner/frm_trikey/releases/download/v1.2.0/TriKey-v1.2.0-net48.zip",
-        "https://github.com/example-owner/frm_trikey/releases/download/../../evil/TriKey-v1.2.0-net48.zip");
+        $"https://github.com/example-owner/frm_trikey/releases/download/v1.2.0/TriKey-v1.2.0-{expectedArch}.zip",
+        $"https://github.com/example-owner/frm_trikey/releases/download/../../evil/TriKey-v1.2.0-{expectedArch}.zip");
     Assert(updater.ParseRelease(traversalJson) is null, "Update.ParseRelease_BlockUrlTraversal");
 
     var encodedTraversalJson = validJson.Replace(
-        "https://github.com/example-owner/frm_trikey/releases/download/v1.2.0/TriKey-v1.2.0-net48.zip",
-        "https://github.com/example-owner/frm_trikey/releases/download/v1..%2f..%2fevil/TriKey-v1.2.0-net48.zip");
+        $"https://github.com/example-owner/frm_trikey/releases/download/v1.2.0/TriKey-v1.2.0-{expectedArch}.zip",
+        $"https://github.com/example-owner/frm_trikey/releases/download/v1..%2f..%2fevil/TriKey-v1.2.0-{expectedArch}.zip");
     Assert(updater.ParseRelease(encodedTraversalJson) is null, "Update.ParseRelease_BlockEncodedTraversal");
 
     var redirectUpdater = new UpdateService("example-owner", "frm_trikey",
