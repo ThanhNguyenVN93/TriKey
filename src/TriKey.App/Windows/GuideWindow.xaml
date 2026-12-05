@@ -1,0 +1,17 @@
+<Window x:Class="TriKey.App.Windows.GuideWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Width="540" Height="460" ResizeMode="CanMinimize" WindowStartupLocation="CenterScreen"
+        Icon="pack://application:,,,/TriKey;component/Assets/trikey.ico"
+        Background="{DynamicResource BackgroundBrush}" Foreground="{DynamicResource TextBrush}">
+    <DockPanel Margin="14">
+        <Button x:Name="CloseButton" DockPanel.Dock="Bottom" HorizontalAlignment="Right"
+                Padding="16,6" Margin="0,10,0,0" Click="OnClose"/>
+        <ScrollViewer VerticalScrollBarVisibility="Auto">
+            <Border Background="{DynamicResource ElevatedBrush}" BorderBrush="{DynamicResource BorderBrush}"
+                    BorderThickness="1" CornerRadius="8" Padding="14">
+                <TextBlock x:Name="GuideText" TextWrapping="Wrap" LineHeight="22" FontSize="13"/>
+            </Border>
+        </ScrollViewer>
+    </DockPanel>
+</Window>

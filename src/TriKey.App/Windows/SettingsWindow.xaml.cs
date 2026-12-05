@@ -57,12 +57,9 @@ public partial class SettingsWindow : Window
         RunAsAdminCheck.IsChecked = c.RunAsAdmin;
         BypassUacCheck.IsChecked = c.BypassUacOnStartup;
         UpdateStartupOptionStates();
-        StartupCheck.ToolTip = startupMethod switch
-        {
-            StartupMethod.Registry => "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run",
-            StartupMethod.StartupFolder => "Fallback: %AppData%\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\TriKey.lnk",
-            _ => "HKCU Run (fallback: Startup folder)",
-        };
+        StartupCheck.ToolTip = c.Language == "en"
+            ? "Automatically start TriKey when you sign in to Windows."
+            : "Tự động mở TriKey khi bạn bật máy tính.";
         DarkCheck.IsChecked = c.DarkMode;
         AppAwareCheck.IsChecked = c.AppAwareMode;
         FreeMarkingCheck.IsChecked = c.Vi.FreeMarking;
@@ -178,6 +175,7 @@ public partial class SettingsWindow : Window
         OtherGroup.Header = t("settings.other");
         MacroGroup.Header = t("settings.macros");
         SystemGroup.Header = t("settings.system");
+        SystemTab.Header = t("settings.tab.system");
         MacroListLabel.Text = t("vi.macro");
         EditMacrosButton.Content = t("settings.tab.macro");
         ClipboardCheck.Content = t("vi.clipboard");
@@ -191,6 +189,29 @@ public partial class SettingsWindow : Window
         HideBarCheck.Content = t("general.hidebar");
         EnableZhCheck.Content = t("general.enablezh");
         AutoUpdateCheck.Content = t("general.autoupdate");
+        var en = _ime.Config.Language == "en";
+        StartupCheck.ToolTip = en ? "Automatically start TriKey when you sign in to Windows." : "Tự động mở TriKey khi bạn bật máy tính.";
+        RunAsAdminCheck.ToolTip = en ? "Allows typing in Administrator apps (Task Manager, games, system tools)." : "Cho phép gõ tiếng Việt trong các phần mềm chạy quyền Admin (Task Manager, game...).";
+        BypassUacCheck.ToolTip = en ? "Uses Windows Task Scheduler so you don't see the UAC prompt on every startup." : "Dùng Task Scheduler để không bị hỏi lại bảng xác nhận UAC mỗi lần mở máy.";
+        ShowOnStartupCheck.ToolTip = en ? "Open this Settings window automatically when TriKey starts." : "Tự động mở bảng Cài đặt này mỗi khi khởi động TriKey.";
+        HideBarCheck.ToolTip = en ? "Hide the floating bar on screen and keep only the System Tray icon." : "Ẩn thanh nổi trên màn hình, chỉ giữ lại biểu tượng nhỏ ở khay hệ thống.";
+        EnableZhCheck.ToolTip = en ? "Disable this if you only type Vietnamese/English (2-step hotkey switch)." : "Bỏ tích nếu bạn chỉ gõ Việt/Anh (phím tắt chỉ đảo 2 lần như UniKey/EVKey).";
+        AutoUpdateCheck.ToolTip = en ? "Silently download updates in the background on startup." : "Tự động kiểm tra và tải bản cập nhật mới ngầm khi khởi động.";
+        BeepCheck.ToolTip = en ? "Play a short beep sound when switching input modes." : "Phát tiếng bíp nhỏ khi chuyển đổi giữa các chế độ gõ.";
+        NotifyCheck.ToolTip = en ? "Show a notification when switching input modes." : "Hiện thông báo ngắn khi chuyển đổi chế độ gõ.";
+        DarkCheck.ToolTip = en ? "Switch between Dark and Light interface." : "Chuyển đổi giữa giao diện Tối và Sáng.";
+        AppAwareCheck.ToolTip = en ? "Remember and switch input mode automatically per application." : "Tự động nhớ và chuyển chế độ gõ riêng cho từng ứng dụng.";
+        FreeMarkingCheck.ToolTip = en ? "Allow typing tone marks anywhere in the word (e.g. hoa + s -> hóa)." : "Cho phép bỏ dấu ở bất kỳ vị trí nào trong từ đang gõ.";
+        ModernToneCheck.ToolTip = en ? "Place tone on the second vowel (oà, uý instead of òa, úy)." : "Đặt dấu thanh theo kiểu mới (oà, uý thay vì òa, úy).";
+        SpellCheck.ToolTip = en ? "Skip tone/diacritic rules for invalid Vietnamese syllables." : "Tự động bỏ qua quy tắc bỏ dấu nếu từ không đúng chính tả tiếng Việt.";
+        AutoRestoreCheck.ToolTip = en ? "Restore original English keystrokes if the word is invalid Vietnamese." : "Tự động khôi phục lại chữ gốc (tiếng Anh) nếu từ gõ sai chính tả.";
+        FjwzCheck.ToolTip = en ? "Allow f, j, w, z as initial consonants." : "Cho phép gõ các phụ âm đầu f, j, w, z.";
+        QuickTelexCheck.ToolTip = en ? "Type cc->ch, gg->gi, kk->kh, nn->ng, qq->qu, pp->ph, tt->th." : "Gõ nhanh phụ âm kép: cc->ch, gg->gi, kk->kh, nn->ng, qq->qu, pp->ph, tt->th.";
+        MacroCheck.ToolTip = en ? "Automatically expand abbreviations defined in your macro list." : "Tự động thay thế từ viết tắt thành cụm từ đầy đủ.";
+        MacroEnglishCheck.ToolTip = en ? "Allow macro expansion even when in EN mode." : "Cho phép dùng gõ tắt ngay cả khi đang ở chế độ tiếng Anh (EN).";
+        DonateButton.ToolTip = en ? "Support TriKey development." : "Ủng hộ tác giả phát triển TriKey.";
+        FeedbackButton.ToolTip = en ? "Report bugs or suggest features on GitHub." : "Gửi góp ý hoặc báo lỗi trực tiếp trên GitHub.";
+        UpdateButton.ToolTip = en ? "Check for a newer version of TriKey." : "Kiểm tra phiên bản TriKey mới nhất.";
         HotkeyLabel.Text = t("wizard.hotkey");
         LanguageLabel.Text = t("general.language");
         QuickHotkeyLabel.Text = t("settings.quickhotkey");

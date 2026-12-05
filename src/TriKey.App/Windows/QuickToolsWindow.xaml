@@ -1,7 +1,7 @@
 <Window x:Class="TriKey.App.Windows.QuickToolsWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Width="540" Height="540" Topmost="True" WindowStartupLocation="Manual"
+        Width="540" Height="540" Topmost="True" WindowStartupLocation="CenterScreen"
         Icon="pack://application:,,,/TriKey;component/Assets/trikey.ico"
         Background="{DynamicResource BackgroundBrush}" Foreground="{DynamicResource TextBrush}">
     <DockPanel>
@@ -97,11 +97,6 @@
                     <InkCanvas x:Name="HandwritingCanvas" Background="White" ClipToBounds="True"/>
                 </Border>
             </DockPanel>
-        </TabItem>
-        <TabItem x:Name="GuideTab">
-            <ScrollViewer VerticalScrollBarVisibility="Auto">
-                <TextBlock x:Name="GuideText" Margin="10" TextWrapping="Wrap" LineHeight="21"/>
-            </ScrollViewer>
         </TabItem>
     </TabControl>
         </Grid>

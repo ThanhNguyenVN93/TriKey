@@ -55,6 +55,10 @@ public partial class FloatingBarWindow : Window
             if ((string)button.Tag == mode.ToString()) button.SetResourceReference(BackgroundProperty, "AccentBrush");
             else button.SetResourceReference(BackgroundProperty, "ElevatedBrush");
         }
+        var en = _ime.Config.Language == "en";
+        EnButton.ToolTip = en ? "English mode (no Vietnamese/Chinese input)" : "Chế độ tiếng Anh (tạm tắt gõ dấu)";
+        ViButton.ToolTip = en ? "Vietnamese mode" : "Chế độ gõ tiếng Việt";
+        ZhButton.ToolTip = en ? "Chinese Pinyin mode" : "Chế độ gõ tiếng Trung (Pinyin)";
         ZhButton.Visibility = _ime.Config.EnableChinese ? Visibility.Visible : Visibility.Collapsed;
         var compact = _ime.Config.CompactFloatingBar;
         PunctuationButton.Content = _ime.Config.Zh.ZhPunctuation ? "，。" : ",.";

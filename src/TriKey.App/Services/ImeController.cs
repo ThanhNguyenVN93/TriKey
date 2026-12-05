@@ -145,6 +145,35 @@ public sealed class ImeController : IDisposable
         _clipboardWindow = null;
     }
 
+    private static void PlayTone(int frequency, int durationMs)
+    {
+        const int sampleRate = 8000;
+        var samples = sampleRate * durationMs / 1000;
+        using var ms = new MemoryStream(44 + samples * 2);
+        using var bw = new BinaryWriter(ms);
+        bw.Write(System.Text.Encoding.ASCII.GetBytes("RIFF"));
+        bw.Write(36 + samples * 2);
+        bw.Write(System.Text.Encoding.ASCII.GetBytes("WAVEfmt "));
+        bw.Write(16);
+        bw.Write((short)1);
+        bw.Write((short)1);
+        bw.Write(sampleRate);
+        bw.Write(sampleRate * 2);
+        bw.Write((short)2);
+        bw.Write((short)16);
+        bw.Write(System.Text.Encoding.ASCII.GetBytes("data"));
+        bw.Write(samples * 2);
+        for (int i = 0; i < samples; i++)
+        {
+            var t = 2.0 * Math.PI * frequency * i / sampleRate;
+            var env = i < 40 ? i / 40.0 : (i > samples - 40 ? (samples - i) / 40.0 : 1.0);
+            bw.Write((short)(Math.Sin(t) * 6000 * env));
+        }
+        ms.Position = 0;
+        using var player = new System.Media.SoundPlayer(ms);
+        player.PlaySync();
+    }
+
     private void TriggerBeep(int frequency)
     {
         Volatile.Write(ref _pendingBeepFrequency, frequency);
@@ -159,7 +188,7 @@ public sealed class ImeController : IDisposable
                     {
                         var freq = Interlocked.Exchange(ref _pendingBeepFrequency, 0);
                         if (freq == 0) break;
-                        try { Console.Beep(freq, 40); } catch { }
+                        try { PlayTone(freq, 45); } catch { }
                     }
                 }
                 finally

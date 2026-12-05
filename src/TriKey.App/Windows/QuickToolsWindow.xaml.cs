@@ -14,7 +14,7 @@ using TriKey.Core;
 
 namespace TriKey.App.Windows;
 
-public enum QuickToolsTab { Emoji, Kaomoji, Symbols, Converter, Ai, Handwriting, Guide }
+public enum QuickToolsTab { Emoji, Kaomoji, Symbols, Converter, Ai, Handwriting }
 
 public partial class QuickToolsWindow : Window
 {
@@ -98,11 +98,12 @@ public partial class QuickToolsWindow : Window
         };
         var english = ime.Config.Language == "en";
         Title = ime.T("menu.quicktools");
+        PinToggle.ToolTip = english ? "Pin window to keep it open after inserting" : "Ghim cửa sổ luôn mở sau khi chèn";
+        SearchBox.ToolTip = english ? "Type keywords and press Enter to insert the top match" : "Nhập từ khóa rồi nhấn Enter để chèn kết quả đầu tiên";
         EmojiTab.Header = ime.T("tools.emoji");
         KaomojiTab.Header = ime.T("tools.kaomoji");
         SymbolTab.Header = ime.T("tools.symbols");
         ConverterTab.Header = ime.T("tools.converter");
-        GuideTab.Header = ime.T("tools.guide");
         Fill(EmojiPanel, QuickToolsData.Emojis, english);
         Fill(KaomojiPanel, QuickToolsData.Kaomojis, english);
         Fill(SymbolPanel, QuickToolsData.SpecialCharacters, english);
@@ -117,7 +118,6 @@ public partial class QuickToolsWindow : Window
         ConvTitleButton.Content = ime.T("tools.conv.title");
         ConvS2TButton.Content = ime.T("tools.conv.s2t");
         ConvT2SButton.Content = ime.T("tools.conv.t2s");
-        GuideText.Text = BuildGuideText();
 
         ProviderBox.SelectionChanged += (_, _) => OnProviderChanged();
         ProviderBox.ItemsSource = Compat.GetEnumValues<AiProvider>();
@@ -175,7 +175,6 @@ public partial class QuickToolsWindow : Window
             QuickToolsTab.Converter => ConverterTab,
             QuickToolsTab.Ai => AiTab,
             QuickToolsTab.Handwriting => HandwritingTab,
-            QuickToolsTab.Guide => GuideTab,
             _ => EmojiTab,
         };
     }
@@ -398,10 +397,8 @@ public partial class QuickToolsWindow : Window
         var area = System.Windows.Forms.Screen.FromPoint(new System.Drawing.Point((int)caret.X, (int)caret.Y)).WorkingArea;
         var topLeft = fromDevice.Transform(new Point(area.Left, area.Top));
         var bottomRight = fromDevice.Transform(new Point(area.Right, area.Bottom));
-        var point = fromDevice.Transform(caret);
-        var y = point.Y + Height > bottomRight.Y ? point.Y - Height - 30 : point.Y;   // flip above the caret
-        Left = Compat.Clamp(point.X, topLeft.X, Math.Max(topLeft.X, bottomRight.X - Width));
-        Top = Compat.Clamp(y, topLeft.Y, Math.Max(topLeft.Y, bottomRight.Y - Height));
+        Left = topLeft.X + Math.Max(0, (bottomRight.X - topLeft.X - Width) / 2);
+        Top = topLeft.Y + Math.Max(0, (bottomRight.Y - topLeft.Y - Height) / 2);
     }
 
     // ---- AI ----

@@ -235,25 +235,30 @@ public partial class App : Application
             if (mode == InputMode.ZH && !_ime!.Config.EnableChinese) continue;
             menu.Items.Add(mode.ToString(), null, (_, _) => _ime!.Router.SetMode(mode)).Tag = mode;
         }
-        menu.Items.Add(new Forms.ToolStripMenuItem(_ime.T("general.hidebar"), null,
-            (_, _) => ApplyTrayChange(() => _ime.Config.HideFloatingBar = !_ime.Config.HideFloatingBar))
-        { Checked = _ime.Config.HideFloatingBar });
         menu.Items.Add(new Forms.ToolStripSeparator());
 
         var hotkey = _ime!.Config.QuickToolsHotkey;
         var quickTools = hotkey == "Off" ? _ime.T("menu.quicktools") : $"{_ime.T("menu.quicktools")} ({hotkey})";
         menu.Items.Add(quickTools, null, (_, _) => ShowQuickTools());
         menu.Items.Add(_ime.T("menu.converter"), null, (_, _) => ShowQuickTools(QuickToolsTab.Converter));
-        menu.Items.Add(new Forms.ToolStripMenuItem(_ime.T("general.hidebar"), null,
-            (_, _) => ApplyTrayChange(() => _ime.Config.HideFloatingBar = !_ime.Config.HideFloatingBar))
-        { Checked = _ime.Config.HideFloatingBar });
         menu.Items.Add(new Forms.ToolStripSeparator());
 
-        menu.Items.Add(new Forms.ToolStripMenuItem(_ime.T("vi.spellcheck"), null,
-            (_, _) => ApplyTrayChange(() => _ime.Config.Vi.SpellCheck = !_ime.Config.Vi.SpellCheck))
+        var onOff = _ime.Config.Language == "en" ? ("On", "Off") : ("Đang bật", "Đang tắt");
+        menu.Items.Add(new Forms.ToolStripMenuItem(
+            $"{_ime.T("vi.spellcheck")} ({(_ime.Config.Vi.SpellCheck ? onOff.Item1 : onOff.Item2)})", null,
+            (_, _) => ApplyTrayChange(() =>
+            {
+                _ime.Config.Vi.SpellCheck = !_ime.Config.Vi.SpellCheck;
+                ShowTrayToggleToast(_ime.T("vi.spellcheck"), _ime.Config.Vi.SpellCheck);
+            }))
         { Checked = _ime.Config.Vi.SpellCheck });
-        menu.Items.Add(new Forms.ToolStripMenuItem(_ime.T("vi.macro"), null,
-            (_, _) => ApplyTrayChange(() => _ime.Config.Vi.MacroEnabled = !_ime.Config.Vi.MacroEnabled))
+        menu.Items.Add(new Forms.ToolStripMenuItem(
+            $"{_ime.T("vi.macro")} ({(_ime.Config.Vi.MacroEnabled ? onOff.Item1 : onOff.Item2)})", null,
+            (_, _) => ApplyTrayChange(() =>
+            {
+                _ime.Config.Vi.MacroEnabled = !_ime.Config.Vi.MacroEnabled;
+                ShowTrayToggleToast(_ime.T("vi.macro"), _ime.Config.Vi.MacroEnabled);
+            }))
         { Checked = _ime.Config.Vi.MacroEnabled });
         menu.Items.Add(_ime.T("menu.macros.edit"), null, (_, _) => { ShowSettings(); _settings?.OpenMacrosTab(); });
 
@@ -286,6 +291,10 @@ public partial class App : Application
         menu.Items.Add(charsetMenu);
 
         var zhMenu = new Forms.ToolStripMenuItem(_ime.T("settings.chinese"));
+        zhMenu.DropDownItems.Add(new Forms.ToolStripMenuItem(_ime.T("general.enablezh"), null,
+            (_, _) => ApplyTrayChange(() => _ime.Config.EnableChinese = !_ime.Config.EnableChinese))
+        { Checked = _ime.Config.EnableChinese });
+        zhMenu.DropDownItems.Add(new Forms.ToolStripSeparator());
         zhMenu.DropDownItems.Add(new Forms.ToolStripMenuItem(_ime.T("zh.traditional"), null,
             (_, _) => ApplyTrayChange(() => _ime.Config.Zh.Traditional = !_ime.Config.Zh.Traditional))
         { Checked = _ime.Config.Zh.Traditional });
@@ -294,19 +303,18 @@ public partial class App : Application
         { Checked = _ime.Config.Zh.ZhPunctuation });
         menu.Items.Add(zhMenu);
 
-        menu.Items.Add(new Forms.ToolStripMenuItem(_ime.T("general.hidebar"), null,
-            (_, _) => ApplyTrayChange(() => _ime.Config.HideFloatingBar = !_ime.Config.HideFloatingBar))
-        { Checked = _ime.Config.HideFloatingBar });
         menu.Items.Add(new Forms.ToolStripSeparator());
         _boldMenuFont ??= new Drawing.Font(menu.Font, Drawing.FontStyle.Bold);
         menu.Items.Add(new Forms.ToolStripMenuItem($"{_ime.T("menu.settings")} ({_ime.Config.Hotkey})", null,
             (_, _) => ShowSettings()) { Font = _boldMenuFont });
-        menu.Items.Add(_ime.T("menu.guide"), null, (_, _) => ShowQuickTools(QuickToolsTab.Guide));
+        menu.Items.Add(_ime.T("menu.guide"), null, (_, _) => new GuideWindow(_ime!).Show());
         menu.Items.Add(_ime.T("wizard.title"), null, (_, _) => ShowWizard());
         menu.Items.Add(_ime.T("update.check"), null, (_, _) => { ShowSettings(); _settings?.CheckUpdatesFromTray(); });
-        menu.Items.Add(new Forms.ToolStripMenuItem(_ime.T("general.hidebar"), null,
-            (_, _) => ApplyTrayChange(() => _ime.Config.HideFloatingBar = !_ime.Config.HideFloatingBar))
-        { Checked = _ime.Config.HideFloatingBar });
+        var barToggleLabel = _ime.Config.HideFloatingBar
+            ? (_ime.Config.Language == "en" ? "Show floating bar" : "Hiện thanh nổi")
+            : (_ime.Config.Language == "en" ? "Hide floating bar" : "Ẩn thanh nổi");
+        menu.Items.Add(barToggleLabel, null,
+            (_, _) => ApplyTrayChange(() => _ime.Config.HideFloatingBar = !_ime.Config.HideFloatingBar));
         menu.Items.Add(new Forms.ToolStripSeparator());
         menu.Items.Add(_ime.T("menu.exit"), null, (_, _) => Shutdown());
 
@@ -344,6 +352,14 @@ public partial class App : Application
                 _tray.ShowBalloonTip(1000, "TriKey", $"{_ime.T("settings.mode")}: {_ime.Router.CurrentMode}", Forms.ToolTipIcon.Info);
         };
         return timer;
+    }
+
+    private void ShowTrayToggleToast(string feature, bool enabled)
+    {
+        var state = _ime?.Config.Language == "en"
+            ? (enabled ? "Enabled" : "Disabled")
+            : (enabled ? "Đã bật" : "Đã tắt");
+        _tray?.ShowBalloonTip(1500, "TriKey", $"{feature}: {state}", Forms.ToolTipIcon.Info);
     }
 
     private void OnConfigChanged()

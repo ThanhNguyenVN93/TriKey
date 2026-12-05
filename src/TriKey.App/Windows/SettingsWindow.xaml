@@ -95,6 +95,30 @@
         </DockPanel>
 
         <TabControl x:Name="Tabs" Height="430" Margin="0,8,0,0">
+            <TabItem x:Name="SystemTab">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel Margin="12">
+                        <GroupBox x:Name="SystemGroup" Foreground="{DynamicResource TextBrush}">
+                            <StackPanel Margin="6">
+                                <CheckBox x:Name="StartupCheck" Checked="OnStartupOptionChanged" Unchecked="OnStartupOptionChanged"/>
+                                <CheckBox x:Name="RunAsAdminCheck" Margin="18,2,0,0" Checked="OnStartupOptionChanged" Unchecked="OnStartupOptionChanged"/>
+                                <CheckBox x:Name="BypassUacCheck" Margin="36,2,0,0"/>
+                                <CheckBox x:Name="ShowOnStartupCheck"/>
+                                <CheckBox x:Name="HideBarCheck"/>
+                                <CheckBox x:Name="EnableZhCheck"/>
+                                <CheckBox x:Name="AutoUpdateCheck"/>
+                                <CheckBox x:Name="BeepCheck"/>
+                                <CheckBox x:Name="NotifyCheck"/>
+                                <CheckBox x:Name="DarkCheck"/>
+                                <TextBlock x:Name="LanguageLabel" Margin="0,6,0,0"/>
+                                <ComboBox x:Name="LanguageBox" Margin="0,2,0,0"/>
+                                <TextBlock x:Name="QuickHotkeyLabel" Margin="0,6,0,0"/>
+                                <ComboBox x:Name="QuickHotkeyBox" Margin="0,2,0,0"/>
+                            </StackPanel>
+                        </GroupBox>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
             <TabItem x:Name="VietnameseTab">
                 <ScrollViewer VerticalScrollBarVisibility="Auto">
                     <StackPanel Margin="8">
@@ -115,24 +139,6 @@
                                 <CheckBox x:Name="MacroCheck"/>
                                 <CheckBox x:Name="MacroEnglishCheck"/>
                                 <Button x:Name="EditMacrosButton" HorizontalAlignment="Left" Click="OnEditMacros"/>
-                            </StackPanel>
-                        </GroupBox>
-                        <GroupBox x:Name="SystemGroup" Foreground="{DynamicResource TextBrush}">
-                            <StackPanel Margin="6">
-                                <CheckBox x:Name="StartupCheck" Checked="OnStartupOptionChanged" Unchecked="OnStartupOptionChanged"/>
-                                <CheckBox x:Name="RunAsAdminCheck" Margin="18,2,0,0" Checked="OnStartupOptionChanged" Unchecked="OnStartupOptionChanged"/>
-                                <CheckBox x:Name="BypassUacCheck" Margin="36,2,0,0"/>
-                                <CheckBox x:Name="ShowOnStartupCheck"/>
-                                <CheckBox x:Name="HideBarCheck"/>
-                                <CheckBox x:Name="EnableZhCheck"/>
-                                <CheckBox x:Name="AutoUpdateCheck"/>
-                                <CheckBox x:Name="BeepCheck"/>
-                                <CheckBox x:Name="NotifyCheck"/>
-                                <CheckBox x:Name="DarkCheck"/>
-                                <TextBlock x:Name="LanguageLabel" Margin="0,6,0,0"/>
-                                <ComboBox x:Name="LanguageBox" Margin="0,2,0,0"/>
-                                <TextBlock x:Name="QuickHotkeyLabel" Margin="0,6,0,0"/>
-                                <ComboBox x:Name="QuickHotkeyBox" Margin="0,2,0,0"/>
                             </StackPanel>
                         </GroupBox>
                     </StackPanel>
