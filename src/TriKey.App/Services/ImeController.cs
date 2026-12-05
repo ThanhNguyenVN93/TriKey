@@ -215,7 +215,7 @@ public sealed class ImeController : IDisposable
             var body = bodyEnd == text.Length ? text : text[..bodyEnd];
             if (body.Any(c => c > 0x7F) && TrySetClipboardText(body))
             {
-                SendPasteWithBackspaces(backspaces, text.AsSpan(bodyEnd), fixSuggest);
+                SendPasteWithBackspaces(backspaces, text.Substring(bodyEnd), fixSuggest);
                 return;
             }
         }
@@ -429,7 +429,7 @@ public sealed class ImeController : IDisposable
         if (handle != IntPtr.Zero) GlobalFree(handle);
     }
 
-    private static void SendPasteWithBackspaces(int backspaces, ReadOnlySpan<char> trailing, bool fixSuggest)
+    private static void SendPasteWithBackspaces(int backspaces, string trailing, bool fixSuggest)
     {
         // A held Shift (typing capitals) would turn Backspace / Ctrl+V into Shift+Backspace / Ctrl+Shift+V.
         var shift = HeldShiftKeys();
@@ -513,13 +513,13 @@ public sealed class ImeController : IDisposable
                         if (OnKeyDown(data))
                         {
                             _swallowed.Add(data.vkCode);
-                            return 1;
+                            return new IntPtr(1);
                         }
                         _swallowed.Remove(data.vkCode);
                     }
                     else if (message is WM_KEYUP or WM_SYSKEYUP && OnKeyUp(data))
                     {
-                        return 1;
+                        return new IntPtr(1);
                     }
                 }
             }
@@ -587,7 +587,7 @@ public sealed class ImeController : IDisposable
                 // Remember the target now; the polling timer may not have seen it yet.
                 var foreground = GetForegroundWindow();
                 GetWindowThreadProcessId(foreground, out var pid);
-                if (foreground != IntPtr.Zero && pid != Environment.ProcessId) LastExternalWindow = foreground;
+                if (foreground != IntPtr.Zero && pid != Compat.ProcessId) LastExternalWindow = foreground;
                 _dispatcher.BeginInvoke(() =>
                 {
                     if (_disposed) return;
@@ -676,7 +676,7 @@ public sealed class ImeController : IDisposable
         var window = GetForegroundWindow();
         if (window == IntPtr.Zero) return;
         GetWindowThreadProcessId(window, out var pid);
-        if (pid == Environment.ProcessId) return;
+        if (pid == Compat.ProcessId) return;
         LastExternalWindow = window;
         var name = ProcessName(pid);
         if (name is null || string.Equals(name, _lastProcess, StringComparison.OrdinalIgnoreCase)) return;
@@ -706,7 +706,7 @@ public sealed class ImeController : IDisposable
         try
         {
             var element = AutomationElement.FocusedElement;
-            if (element is null || element.Current.ProcessId == Environment.ProcessId
+            if (element is null || element.Current.ProcessId == Compat.ProcessId
                 || !element.TryGetCurrentPattern(TextPattern.Pattern, out var pattern))
                 return null;
             var selection = ((TextPattern)pattern).GetSelection();
@@ -723,8 +723,8 @@ public sealed class ImeController : IDisposable
             }
             if (rects is null || rects.Length == 0) return null;
             var rect = atStart ? rects[0] : rects[^1];
-            if (rect.IsEmpty || !double.IsFinite(rect.Left) || !double.IsFinite(rect.Right)
-                || !double.IsFinite(rect.Bottom)
+            if (rect.IsEmpty || !Compat.IsFinite(rect.Left) || !Compat.IsFinite(rect.Right)
+                || !Compat.IsFinite(rect.Bottom)
                 || (rect.Left == 0 && rect.Top == 0 && rect.Right == 0 && rect.Bottom == 0))
                 return null;
             return new Point(atStart ? rect.Left : rect.Right, rect.Bottom + 4);
@@ -753,7 +753,7 @@ public sealed class ImeController : IDisposable
                 if (ClientToScreen(info.hwndCaret, ref point)) return new Point(point.X, point.Y + 4);
             }
         }
-        if (window != IntPtr.Zero && pid != Environment.ProcessId)
+        if (window != IntPtr.Zero && pid != Compat.ProcessId)
         {
             RequestAutomationCaretRefresh(window);
             if (_uiaWindow == window && _uiaCaret is { } cached) return cached;

@@ -1,5 +1,6 @@
 using System.IO.Compression;
 using System.Net;
+using System.Net.Http;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -17,14 +18,19 @@ public sealed class UpdateService
     private const int MaxMetadataBytes = 1024 * 1024;
     private const int MaxRedirects = 5;
 
-    private static readonly HttpClient DefaultHttp = new(new SocketsHttpHandler
+    private static readonly HttpClient DefaultHttp = CreateDefaultHttpClient();
+
+    private static HttpClient CreateDefaultHttpClient()
     {
-        AllowAutoRedirect = false,
-        PooledConnectionLifetime = TimeSpan.FromMinutes(2),
-    })
-    {
-        Timeout = TimeSpan.FromSeconds(100),
-    };
+        Compat.EnsureTls12();
+        return new HttpClient(new HttpClientHandler
+        {
+            AllowAutoRedirect = false,
+        })
+        {
+            Timeout = TimeSpan.FromSeconds(100),
+        };
+    }
 
     private readonly HttpClient _http;
     private readonly bool _customHttp;
@@ -47,7 +53,7 @@ public sealed class UpdateService
     public static Version? ParseVersion(string? text)
     {
         if (string.IsNullOrWhiteSpace(text)) return null;
-        var match = Regex.Match(text.Trim(), @"^[vV]?(\d{1,9})\.(\d{1,9})(?:\.(\d{1,9}))?(?:\+[0-9A-Za-z.-]+)?$");
+        var match = Regex.Match(text!.Trim(), @"^[vV]?(\d{1,9})\.(\d{1,9})(?:\.(\d{1,9}))?(?:\+[0-9A-Za-z.-]+)?$");
         if (!match.Success) return null;
         return new Version(int.Parse(match.Groups[1].Value), int.Parse(match.Groups[2].Value),
             match.Groups[3].Success ? int.Parse(match.Groups[3].Value) : 0);
@@ -68,7 +74,12 @@ public sealed class UpdateService
             var version = ParseVersion(root.GetProperty("tag_name").GetString());
             if (version is null) return null;
 
-            var zipName = $"TriKey-v{version.ToString(3)}-win-x64.zip";
+#if NETFRAMEWORK
+            var arch = "net48";
+#else
+            var arch = Environment.Is64BitProcess ? "win-x64" : "win-x86";
+#endif
+            var zipName = $"TriKey-v{version.ToString(3)}-{arch}.zip";
             string? zipUrl = null, sumsUrl = null;
             foreach (var asset in root.GetProperty("assets").EnumerateArray())
             {
@@ -139,13 +150,13 @@ public sealed class UpdateService
                 || parts[1].Trim().TrimStart('*') != fileName)
                 continue;
             using var stream = File.OpenRead(filePath);
-            return string.Equals(System.Convert.ToHexString(SHA256.HashData(stream)), parts[0],
+            return string.Equals(Compat.Sha256Hex(stream), parts[0],
                 StringComparison.OrdinalIgnoreCase);
         }
         return false;
     }
 
-    /// <summary>Extracts TriKey.exe from the zip into destinationDir and returns its path.</summary>
+    /// <summary>Extracts TriKey.exe and its runtime files from the zip into destinationDir and returns TriKey.exe path.</summary>
     public static string ExtractExe(string zipPath, string destinationDir, long maxBytes = MaxExeBytes)
     {
         using var zip = ZipFile.OpenRead(zipPath);
@@ -158,28 +169,43 @@ public sealed class UpdateService
                 throw new InvalidDataException("Archive entry escapes the destination folder.");
         }
 
-        var matches = zip.Entries.Where(e => string.Equals(e.Name, ExeName, StringComparison.OrdinalIgnoreCase)).ToList();
-        if (matches.Count != 1) throw new InvalidDataException($"Archive must contain exactly one {ExeName}.");
-        if (matches[0].Length > maxBytes) throw new InvalidDataException("Executable exceeds the size limit.");
+        var runtimeEntries = zip.Entries
+            .Where(e => !string.IsNullOrEmpty(e.Name)
+                && string.Equals(e.FullName, e.Name, StringComparison.Ordinal)
+                && IsRuntimeExtension(Path.GetExtension(e.Name)))
+            .ToList();
+        var exeMatches = runtimeEntries.Where(e => string.Equals(e.Name, ExeName, StringComparison.OrdinalIgnoreCase)).ToList();
+        if (exeMatches.Count != 1) throw new InvalidDataException($"Archive must contain exactly one {ExeName}.");
+        if (runtimeEntries.Sum(e => e.Length) > maxBytes) throw new InvalidDataException("Release exceeds the size limit.");
 
         Directory.CreateDirectory(root);
-        var target = Path.Combine(root, ExeName);
+        var extracted = new List<string>(runtimeEntries.Count);
+        long total = 0;
         try
         {
-            using var source = matches[0].Open();
-            using var output = File.Create(target);
-            // The declared length is attacker-controlled, so enforce the limit while copying too.
-            CopyLimited(source, output, maxBytes);
+            foreach (var entry in runtimeEntries)
+            {
+                var target = Path.Combine(root, entry.Name);
+                extracted.Add(target);
+                using var source = entry.Open();
+                using var output = File.Create(target);
+                total += CopyLimited(source, output, maxBytes - total);
+            }
+            return Path.Combine(root, ExeName);
         }
         catch
         {
-            if (File.Exists(target)) File.Delete(target);
+            foreach (var file in extracted) TryDelete(file);
             throw;
         }
-        return target;
     }
 
-    private static void CopyLimited(Stream source, Stream destination, long maxBytes)
+    private static bool IsRuntimeExtension(string ext) =>
+        string.Equals(ext, ".exe", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(ext, ".dll", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(ext, ".config", StringComparison.OrdinalIgnoreCase);
+
+    private static long CopyLimited(Stream source, Stream destination, long maxBytes)
     {
         var buffer = new byte[81920];
         long total = 0;
@@ -189,11 +215,12 @@ public sealed class UpdateService
             if ((total += read) > maxBytes) throw new InvalidDataException("Content exceeds the size limit.");
             destination.Write(buffer, 0, read);
         }
+        return total;
     }
 
     /// <summary>
-    /// Swaps the staged exe into place, keeping the old one as ".old". Windows allows renaming a running exe,
-    /// so the caller only needs to restart afterwards.
+    /// Swaps the staged exe and sibling runtime files into place, keeping the old ones as ".old".
+    /// Windows allows renaming running exes/dlls, so the caller only needs to restart afterwards.
     /// </summary>
     public static void ApplyStagedUpdate(string stagedExe, string targetExe)
     {
@@ -202,17 +229,45 @@ public sealed class UpdateService
         if (!File.Exists(stagedFull)) throw new FileNotFoundException("Staged update not found.", stagedExe);
         if (string.Equals(stagedFull, targetFull, StringComparison.OrdinalIgnoreCase)) return;
 
-        var backup = targetFull + ".old";
-        if (File.Exists(backup)) File.Delete(backup);
-        var hadTarget = File.Exists(targetFull);
-        if (hadTarget) File.Move(targetFull, backup);
+        var stagedDir = Path.GetDirectoryName(stagedFull)!;
+        var targetDir = Path.GetDirectoryName(targetFull)!;
+        var pairs = new List<(string Src, string Dst)> { (stagedFull, targetFull) };
+        foreach (var file in Directory.GetFiles(stagedDir))
+        {
+            var name = Path.GetFileName(file);
+            if (string.Equals(Path.GetFullPath(file), stagedFull, StringComparison.OrdinalIgnoreCase)) continue;
+            var ext = Path.GetExtension(name);
+            if (string.Equals(ext, ".dll", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(ext, ".config", StringComparison.OrdinalIgnoreCase))
+                pairs.Add((Path.GetFullPath(file), Path.Combine(targetDir, name)));
+        }
+
+        var swapped = new List<(string Dst, string? Backup, bool HadTarget)>();
         try
         {
-            File.Move(stagedFull, targetFull);
+            foreach (var (src, dst) in pairs)
+            {
+                if (string.Equals(src, dst, StringComparison.OrdinalIgnoreCase)) continue;
+                var backup = dst + ".old";
+                if (File.Exists(backup)) File.Delete(backup);
+                var hadTarget = File.Exists(dst);
+                if (hadTarget) File.Move(dst, backup);
+                swapped.Add((dst, backup, hadTarget));
+                File.Move(src, dst);
+            }
         }
         catch
         {
-            if (hadTarget && File.Exists(backup) && !File.Exists(targetFull)) File.Move(backup, targetFull);
+            for (var i = swapped.Count - 1; i >= 0; i--)
+            {
+                var (dst, backup, hadTarget) = swapped[i];
+                try
+                {
+                    if (File.Exists(dst)) File.Delete(dst);
+                    if (hadTarget && backup is not null && File.Exists(backup)) File.Move(backup, dst);
+                }
+                catch { }
+            }
             throw;
         }
     }
@@ -231,13 +286,13 @@ public sealed class UpdateService
     public async Task<string> DownloadAsync(ReleaseInfo release, string stagingDir, CancellationToken token = default)
     {
         Directory.CreateDirectory(stagingDir);
-        var zipPath = Path.Combine(stagingDir, $"TriKey-v{release.Version.ToString(3)}-win-x64.zip");
+        var zipPath = Path.Combine(stagingDir, release.ZipName);
         var sumsPath = Path.Combine(stagingDir, "SHA256SUMS.txt");
         try
         {
             await DownloadFileAsync(release.ZipUrl, zipPath, MaxZipBytes, token).ConfigureAwait(false);
             await DownloadFileAsync(release.ChecksumsUrl, sumsPath, MaxMetadataBytes, token).ConfigureAwait(false);
-            var sums = await File.ReadAllTextAsync(sumsPath, token).ConfigureAwait(false);
+            var sums = File.ReadAllText(sumsPath);
             if (!VerifySha256(zipPath, sums, release.ZipName)) throw new InvalidDataException("SHA-256 mismatch.");
             return ExtractExe(zipPath, stagingDir);
         }
@@ -256,18 +311,18 @@ public sealed class UpdateService
         response.EnsureSuccessStatusCode();
         try
         {
-            await using var source = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
-            await using var output = File.Create(path);
+            using var source = await response.Content.ReadAsStreamAsync().ConfigureAwait(false);
+            using var output = File.Create(path);
             var buffer = new byte[81920];
             long total = 0;
             using var readCts = CancellationTokenSource.CreateLinkedTokenSource(token);
             while (true)
             {
                 readCts.CancelAfter(TimeSpan.FromSeconds(30));
-                var read = await source.ReadAsync(buffer, readCts.Token).ConfigureAwait(false);
+                var read = await source.ReadAsync(buffer, 0, buffer.Length, readCts.Token).ConfigureAwait(false);
                 if (read == 0) break;
                 if ((total += read) > maxBytes) throw new InvalidDataException("Download exceeds the size limit.");
-                await output.WriteAsync(buffer.AsMemory(0, read), readCts.Token).ConfigureAwait(false);
+                await output.WriteAsync(buffer, 0, read, readCts.Token).ConfigureAwait(false);
             }
         }
         catch
@@ -310,15 +365,15 @@ public sealed class UpdateService
 
     private static bool IsRedirect(HttpStatusCode status) => status is HttpStatusCode.MovedPermanently
         or HttpStatusCode.Found or HttpStatusCode.SeeOther
-        or HttpStatusCode.TemporaryRedirect or HttpStatusCode.PermanentRedirect;
+        or HttpStatusCode.TemporaryRedirect or (HttpStatusCode)308;
 
     private static async Task<string> ReadBoundedStringAsync(HttpContent content, int maxBytes, CancellationToken token)
     {
-        await using var stream = await content.ReadAsStreamAsync(token).ConfigureAwait(false);
+        using var stream = await content.ReadAsStreamAsync().ConfigureAwait(false);
         using var ms = new MemoryStream();
         var buffer = new byte[16384];
         int total = 0, read;
-        while ((read = await stream.ReadAsync(buffer, token).ConfigureAwait(false)) > 0)
+        while ((read = await stream.ReadAsync(buffer, 0, buffer.Length, token).ConfigureAwait(false)) > 0)
         {
             if ((total += read) > maxBytes) throw new InvalidDataException("Metadata exceeds the size limit.");
             ms.Write(buffer, 0, read);

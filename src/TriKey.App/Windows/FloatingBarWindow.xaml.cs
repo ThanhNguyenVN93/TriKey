@@ -38,13 +38,13 @@ public partial class FloatingBarWindow : Window
             var screen = System.Windows.Forms.Screen.FromPoint(new System.Drawing.Point((int)centerPx.X, (int)centerPx.Y));
             var workTopLeft = fromDevice.Transform(new Point(screen.WorkingArea.Left, screen.WorkingArea.Top));
             var workBottomRight = fromDevice.Transform(new Point(screen.WorkingArea.Right, screen.WorkingArea.Bottom));
-            Left = Math.Clamp(x, workTopLeft.X, Math.Max(workTopLeft.X, workBottomRight.X - ActualWidth));
-            Top = Math.Clamp(y, workTopLeft.Y, Math.Max(workTopLeft.Y, workBottomRight.Y - ActualHeight));
+            Left = Compat.Clamp(x, workTopLeft.X, Math.Max(workTopLeft.X, workBottomRight.X - ActualWidth));
+            Top = Compat.Clamp(y, workTopLeft.Y, Math.Max(workTopLeft.Y, workBottomRight.Y - ActualHeight));
             return;
         }
         double left = SystemParameters.VirtualScreenLeft, top = SystemParameters.VirtualScreenTop;
-        Left = Math.Clamp(x, left, Math.Max(left, left + SystemParameters.VirtualScreenWidth - ActualWidth));
-        Top = Math.Clamp(y, top, Math.Max(top, top + SystemParameters.VirtualScreenHeight - ActualHeight));
+        Left = Compat.Clamp(x, left, Math.Max(left, left + SystemParameters.VirtualScreenWidth - ActualWidth));
+        Top = Compat.Clamp(y, top, Math.Max(top, top + SystemParameters.VirtualScreenHeight - ActualHeight));
     }
 
     private void Refresh()
@@ -77,7 +77,7 @@ public partial class FloatingBarWindow : Window
     }
 
     private void OnMode(object sender, RoutedEventArgs e) =>
-        _ime.Router.SetMode(Enum.Parse<TriKey.Core.InputMode>((string)((Button)sender).Tag));
+        _ime.Router.SetMode((TriKey.Core.InputMode)Enum.Parse(typeof(TriKey.Core.InputMode), (string)((Button)sender).Tag));
 
     private void OnPunctuation(object sender, RoutedEventArgs e)
     {

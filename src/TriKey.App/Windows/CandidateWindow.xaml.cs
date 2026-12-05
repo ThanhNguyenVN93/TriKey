@@ -80,9 +80,9 @@ public partial class CandidateWindow : Window
         if (!NativeMethods.GetWindowRect(hwnd, out var r)) return;
         var area = System.Windows.Forms.Screen.FromPoint(new System.Drawing.Point((int)caret.X, (int)caret.Y)).WorkingArea;
         int width = r.Right - r.Left, height = r.Bottom - r.Top;
-        var x = Math.Clamp((int)caret.X, area.Left, Math.Max(area.Left, area.Right - width));
+        var x = Compat.Clamp((int)caret.X, area.Left, Math.Max(area.Left, area.Right - width));
         var y = (int)caret.Y + height > area.Bottom ? (int)caret.Y - height - 32 : (int)caret.Y;
-        Move(hwnd, x, Math.Clamp(y, area.Top, Math.Max(area.Top, area.Bottom - height)));
+        Move(hwnd, x, Compat.Clamp(y, area.Top, Math.Max(area.Top, area.Bottom - height)));
     }
 
     private static void Move(IntPtr hwnd, int x, int y) => NativeMethods.SetWindowPos(hwnd, IntPtr.Zero, x, y, 0, 0,

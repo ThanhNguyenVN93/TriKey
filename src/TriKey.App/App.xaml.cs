@@ -63,16 +63,20 @@ public partial class App : Application
 
     private static void CleanupOldExecutable()
     {
-        var processPath = Environment.ProcessPath;
+        var processPath = Compat.GetProcessPath();
         if (string.IsNullOrEmpty(processPath)) return;
-        var oldPath = processPath + ".old";
-        try { if (File.Exists(oldPath)) File.Delete(oldPath); }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        var dir = Path.GetDirectoryName(processPath);
+        if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) return;
+        foreach (var oldPath in Directory.GetFiles(dir, "*.old"))
+        {
+            try { File.Delete(oldPath); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        }
     }
 
     private void CreateTray()
     {
-        foreach (var mode in Enum.GetValues<InputMode>())
+        foreach (var mode in Compat.GetEnumValues<InputMode>())
             _modeIcons[mode] = CreateModeIcon(mode);
         _tray = new Forms.NotifyIcon
         {
@@ -137,7 +141,7 @@ public partial class App : Application
     private void BuildTrayMenu()
     {
         var menu = new Forms.ContextMenuStrip();
-        foreach (var mode in Enum.GetValues<InputMode>())
+        foreach (var mode in Compat.GetEnumValues<InputMode>())
             menu.Items.Add(mode.ToString(), null, (_, _) => _ime!.Router.SetMode(mode)).Tag = mode;
         menu.Items.Add(new Forms.ToolStripSeparator());
 
@@ -156,7 +160,7 @@ public partial class App : Application
         menu.Items.Add(_ime.T("menu.macros.edit"), null, (_, _) => { ShowSettings(); _settings?.OpenMacrosTab(); });
 
         var methodMenu = new Forms.ToolStripMenuItem(_ime.T("vi.method"));
-        foreach (var method in Enum.GetValues<ViInputMethod>())
+        foreach (var method in Compat.GetEnumValues<ViInputMethod>())
         {
             var m = method;
             methodMenu.DropDownItems.Add(new Forms.ToolStripMenuItem(m.ToString(), null,

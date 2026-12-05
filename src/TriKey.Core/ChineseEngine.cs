@@ -29,7 +29,11 @@ public sealed class ChineseEngine : IEngine
     private const int VkBack = 0x08, VkReturn = 0x0D, VkEscape = 0x1B, VkSpace = 0x20, VkPageUp = 0x21, VkPageDown = 0x22;
     private const int MaxInput = 64, MaxPredictive = 100;
 
+#if NET9_0_OR_GREATER
     private readonly Lock _sync = new();
+#else
+    private readonly object _sync = new();
+#endif
     private readonly ZhSettings _settings;
     private readonly string? _userDbPath;
     private readonly IReadOnlyDictionary<char, char> _s2t;
@@ -119,7 +123,7 @@ public sealed class ChineseEngine : IEngine
         return new Lexicon(all, byJoined, byPinyin, byInitials);
     }
 
-    private int PageSize => _settings.PageSize >= 45 ? 45 : Math.Clamp(_settings.PageSize, 5, 9);
+    private int PageSize => _settings.PageSize >= 45 ? 45 : Math.Max(5, Math.Min(9, _settings.PageSize));
 
     private bool Expanded { get; set; }
 
@@ -154,7 +158,7 @@ public sealed class ChineseEngine : IEngine
             var c = key.Char;
             var composing = _input.Length > 0;
 
-            if (char.IsAsciiLetterLower(c) || (composing && (char.IsAsciiLetter(c) || c == '\'')))
+            if (c is >= 'a' and <= 'z' || (composing && (c is (>= 'a' and <= 'z') or (>= 'A' and <= 'Z') || c == '\'')))
             {
                 _lastWasDigit = false;
                 if (_input.Length < MaxInput) _input += char.ToLowerInvariant(c);
@@ -205,7 +209,7 @@ public sealed class ChineseEngine : IEngine
                 return new EngineResult { Handled = true, Preedit = _composed + _input };
             }
 
-            if (char.IsAsciiDigit(c))
+            if (c is >= '0' and <= '9')
             {
                 _lastWasDigit = true;
                 return EngineResult.PassThrough;
@@ -278,7 +282,7 @@ public sealed class ChineseEngine : IEngine
     private EngineResult ChangePage(int delta)
     {
         var pages = Math.Max(1, (_candidates.Count + EffectivePageSize - 1) / EffectivePageSize);
-        _page = Math.Clamp(_page + delta, 0, pages - 1);
+        _page = Math.Max(0, Math.Min(pages - 1, _page + delta));
         return State();
     }
 
@@ -500,7 +504,12 @@ public sealed class ChineseEngine : IEngine
             if (dir is not null) Directory.CreateDirectory(dir);
             var temp = _userDbPath + ".tmp";
             File.WriteAllText(temp, JsonSerializer.Serialize(_user.Values.ToList(), Json));
+#if NETFRAMEWORK
+            if (File.Exists(_userDbPath)) File.Delete(_userDbPath);
+            File.Move(temp, _userDbPath);
+#else
             File.Move(temp, _userDbPath, overwrite: true);
+#endif
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -553,8 +562,8 @@ public sealed class ChineseEngine : IEngine
         var syllables = parts[1].ToLowerInvariant().Split(' ', StringSplitOptions.RemoveEmptyEntries);
         // Some lexicons omit pinyin ("word<TAB>weight"); a number is not a reading.
         if (syllables.Length == 0 || syllables.Any(s => !char.IsLetter(s[0]))) return;
-        var weight = parts.Length > 2 && double.TryParse(parts[2], System.Globalization.CultureInfo.InvariantCulture, out var w)
-            && double.IsFinite(w)
+        var weight = parts.Length > 2 && double.TryParse(parts[2], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var w)
+            && !double.IsNaN(w) && !double.IsInfinity(w)
             ? Math.Max(0, w) : 1;
         var joined = string.Concat(syllables);
         if (!seen.Add((parts[0], joined))) return;

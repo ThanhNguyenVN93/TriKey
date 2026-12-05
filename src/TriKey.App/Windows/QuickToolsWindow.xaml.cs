@@ -1,7 +1,7 @@
 using System.IO;
 using System.Net.Http;
 using System.Net.Http.Headers;
-using System.Net.Http.Json;
+using System.Text;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
@@ -21,10 +21,16 @@ public partial class QuickToolsWindow : Window
     private enum AiProvider { Anthropic, OpenAI, Gemini }
 
     // No auto-redirect: the API key headers must never follow a redirect to another host.
-    private static readonly HttpClient Http = new(new SocketsHttpHandler { AllowAutoRedirect = false })
+    private static readonly HttpClient Http = CreateHttpClient();
+
+    private static HttpClient CreateHttpClient()
     {
-        Timeout = TimeSpan.FromSeconds(60),
-    };
+        Compat.EnsureTls12();
+        return new HttpClient(new HttpClientHandler { AllowAutoRedirect = false })
+        {
+            Timeout = TimeSpan.FromSeconds(60),
+        };
+    }
 
     // Offline fallback: common Simplified characters by stroke count (no shape matching).
     private static readonly string[] ByStrokeCount =
@@ -114,7 +120,7 @@ public partial class QuickToolsWindow : Window
         GuideText.Text = BuildGuideText();
 
         ProviderBox.SelectionChanged += (_, _) => OnProviderChanged();
-        ProviderBox.ItemsSource = Enum.GetValues<AiProvider>();
+        ProviderBox.ItemsSource = Compat.GetEnumValues<AiProvider>();
         ProviderBox.SelectedIndex = 0;
         TargetBox.ItemsSource = new[] { "Tiếng Việt", "中文", "English" };
         TargetBox.SelectedIndex = 0;
@@ -394,8 +400,8 @@ public partial class QuickToolsWindow : Window
         var bottomRight = fromDevice.Transform(new Point(area.Right, area.Bottom));
         var point = fromDevice.Transform(caret);
         var y = point.Y + Height > bottomRight.Y ? point.Y - Height - 30 : point.Y;   // flip above the caret
-        Left = Math.Clamp(point.X, topLeft.X, Math.Max(topLeft.X, bottomRight.X - Width));
-        Top = Math.Clamp(y, topLeft.Y, Math.Max(topLeft.Y, bottomRight.Y - Height));
+        Left = Compat.Clamp(point.X, topLeft.X, Math.Max(topLeft.X, bottomRight.X - Width));
+        Top = Compat.Clamp(y, topLeft.Y, Math.Max(topLeft.Y, bottomRight.Y - Height));
     }
 
     // ---- AI ----
@@ -503,9 +509,9 @@ public partial class QuickToolsWindow : Window
                 break;
             }
         }
-        request.Content = JsonContent.Create(body);
+        request.Content = new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json");
         using var response = await Http.SendAsync(request, token);
-        var responseBody = await response.Content.ReadAsStringAsync(token);
+        var responseBody = await response.Content.ReadAsStringAsync();
         return ParseResponse(provider, response, responseBody);
     }
 

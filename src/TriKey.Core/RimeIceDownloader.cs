@@ -1,5 +1,6 @@
 using System.IO.Compression;
 using System.Net;
+using System.Net.Http;
 
 namespace TriKey.Core;
 
@@ -12,12 +13,17 @@ public static class RimeIceDownloader
     private const int MaxEntries = 500;
     private const int MaxRedirects = 5;
 
-    private static readonly HttpClient Http = new(new SocketsHttpHandler
+    private static readonly HttpClient Http = CreateHttpClient();
+
+    private static HttpClient CreateHttpClient()
     {
-        AllowAutoRedirect = false,
-        UseCookies = false,
-        PooledConnectionLifetime = TimeSpan.FromMinutes(2),
-    });
+        Compat.EnsureTls12();
+        return new HttpClient(new HttpClientHandler
+        {
+            AllowAutoRedirect = false,
+            UseCookies = false,
+        });
+    }
 
     public static string DefaultDirectory => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "TriKey", "rime-ice");
@@ -62,7 +68,7 @@ public static class RimeIceDownloader
                 .ConfigureAwait(false);
 
             if (response.StatusCode is HttpStatusCode.MovedPermanently or HttpStatusCode.Found
-                    or HttpStatusCode.SeeOther or HttpStatusCode.TemporaryRedirect or HttpStatusCode.PermanentRedirect
+                    or HttpStatusCode.SeeOther or HttpStatusCode.TemporaryRedirect or (HttpStatusCode)308
                 && response.Headers.Location is { } location)
             {
                 uri = location.IsAbsoluteUri ? location : new Uri(uri, location);
@@ -72,15 +78,15 @@ public static class RimeIceDownloader
             response.EnsureSuccessStatusCode();
             if (response.Content.Headers.ContentLength > MaxZipBytes)
                 throw new InvalidDataException("Download exceeds the size limit.");
-            await using var source = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
-            await using var output = File.Create(path);
+            using var source = await response.Content.ReadAsStreamAsync().ConfigureAwait(false);
+            using var output = File.Create(path);
             var buffer = new byte[81920];
             long total = 0;
             int read;
-            while ((read = await source.ReadAsync(buffer, token).ConfigureAwait(false)) > 0)
+            while ((read = await source.ReadAsync(buffer, 0, buffer.Length, token).ConfigureAwait(false)) > 0)
             {
                 if ((total += read) > MaxZipBytes) throw new InvalidDataException("Download exceeds the size limit.");
-                await output.WriteAsync(buffer.AsMemory(0, read), token).ConfigureAwait(false);
+                await output.WriteAsync(buffer, 0, read, token).ConfigureAwait(false);
             }
             return;
         }
@@ -133,10 +139,10 @@ public static class RimeIceDownloader
                 if (File.Exists(dest))
                 {
                     backup = Path.Combine(backupDir, name);
-                    File.Move(dest, backup, overwrite: true);
+                    Compat.MoveOverwrite(dest, backup);
                 }
                 moved.Add((dest, backup));
-                File.Move(Path.Combine(root, name), dest, overwrite: true);
+                Compat.MoveOverwrite(Path.Combine(root, name), dest);
             }
             return names.Count;
         }
@@ -148,7 +154,7 @@ public static class RimeIceDownloader
                 try
                 {
                     if (File.Exists(dest)) File.Delete(dest);
-                    if (backup is not null && File.Exists(backup)) File.Move(backup, dest, overwrite: true);
+                    if (backup is not null && File.Exists(backup)) Compat.MoveOverwrite(backup, dest);
                 }
                 catch { }
             }
