@@ -75,13 +75,14 @@ public partial class CandidateWindow : Window
         if (!IsVisible) return;
         var hwnd = new WindowInteropHelper(this).Handle;
         var caret = _ime.GetCaretScreenPoint();
-        // Work in physical pixels so mixed-DPI monitors place the window correctly.
-        Move(hwnd, (int)caret.X, (int)caret.Y);
+        // Size doesn't depend on position, so read it without moving the window first
+        // (moving twice per update caused a visible jump/flash while typing).
         if (!NativeMethods.GetWindowRect(hwnd, out var r)) return;
         var area = System.Windows.Forms.Screen.FromPoint(new System.Drawing.Point((int)caret.X, (int)caret.Y)).WorkingArea;
         int width = r.Right - r.Left, height = r.Bottom - r.Top;
         var x = Compat.Clamp((int)caret.X, area.Left, Math.Max(area.Left, area.Right - width));
         var y = (int)caret.Y + height > area.Bottom ? (int)caret.Y - height - 32 : (int)caret.Y;
+        // Work in physical pixels so mixed-DPI monitors place the window correctly.
         Move(hwnd, x, Compat.Clamp(y, area.Top, Math.Max(area.Top, area.Bottom - height)));
     }
 
