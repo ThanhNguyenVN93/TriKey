@@ -48,6 +48,7 @@ public partial class SettingsWindow : Window
         Fill(HotkeyBox, ["Ctrl+Space", "Ctrl+Shift", "Alt+Z"], c.Hotkey);
         Fill(LanguageBox, ["vi", "en"], c.Language);
         Fill(QuickHotkeyBox, ["Ctrl+.", "Ctrl+Alt+E", "Alt+E", "Off"], c.QuickToolsHotkey);
+        Fill(SettingsHotkeyBox, ["Off", "Ctrl+Alt+S", "Alt+S"], c.SettingsHotkey);
         var jumpOptions = new[] { "Off", "Alt+1", "Alt+2", "Alt+3", "Alt+4", "Alt+5", "Alt+6" };
         Fill(JumpEnBox, jumpOptions, c.JumpEnHotkey);
         Fill(JumpViBox, jumpOptions, c.JumpViHotkey);
@@ -219,6 +220,7 @@ public partial class SettingsWindow : Window
         HotkeyLabel.Text = t("wizard.hotkey");
         LanguageLabel.Text = t("general.language");
         QuickHotkeyLabel.Text = t("settings.quickhotkey");
+        SettingsHotkeyLabel.Text = t("settings.settingshotkey");
         JumpHotkeysLabel.Text = t("settings.jumphotkeys");
         JumpEnLabel.Text = t("settings.jump.en");
         JumpViLabel.Text = t("settings.jump.vi");
@@ -259,7 +261,7 @@ public partial class SettingsWindow : Window
         var expanded = _ime.Config.SettingsExpanded;
         if (expanded) UpdateExpandedHeight();
         Tabs.Visibility = expanded ? Visibility.Visible : Visibility.Collapsed;
-        ExpandButton.Content = _ime.T(expanded ? "settings.collapse" : "settings.expand");
+        ExpandButton.Content = new AccessText { Text = _ime.T(expanded ? "settings.collapse" : "settings.expand") };
         if (expanded && IsLoaded)
             Dispatcher.BeginInvoke(ClampToWorkArea, DispatcherPriority.Loaded);
     }
@@ -405,6 +407,7 @@ public partial class SettingsWindow : Window
         c.Hotkey = (string)HotkeyBox.SelectedItem;
         c.Language = (string)LanguageBox.SelectedItem;
         c.QuickToolsHotkey = (string)QuickHotkeyBox.SelectedItem;
+        c.SettingsHotkey = (string)SettingsHotkeyBox.SelectedItem;
         c.JumpEnHotkey = jumpEn;
         c.JumpViHotkey = jumpVi;
         c.JumpZhHotkey = jumpZh;

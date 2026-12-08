@@ -108,6 +108,7 @@ public sealed class ImeController : IDisposable
     public event Action<EngineResult?>? CandidatesChanged;
     public event Action? CaretUpdated;
     public event Action? QuickToolsRequested;
+    public event Action? SettingsRequested;
 
     public bool SuspendComposition { get; set; }
 
@@ -657,6 +658,25 @@ public sealed class ImeController : IDisposable
                     if (_disposed) return;
                     ResetEngines();
                     QuickToolsRequested?.Invoke();
+                });
+            }
+            return true;
+        }
+
+        if (!win && !shift && Config.SettingsHotkey switch
+            {
+                "Ctrl+Alt+S" => vk == 0x53 && ctrl && alt && !Down(0xA5),   // ignore AltGr+S
+                "Alt+S" => vk == 0x53 && alt && !ctrl,
+                _ => false,
+            })
+        {
+            if (_hotkeyHeldVk != vk)   // ignore auto-repeat
+            {
+                _hotkeyHeldVk = vk;
+                _dispatcher.BeginInvoke(() =>
+                {
+                    if (_disposed) return;
+                    SettingsRequested?.Invoke();
                 });
             }
             return true;

@@ -36,6 +36,7 @@ public sealed class ConfigManager
             config.Macros = macros;
             config.Hotkey ??= "Ctrl+Space";
             config.QuickToolsHotkey ??= "Ctrl+.";
+            config.SettingsHotkey ??= "Off";
             config.JumpEnHotkey ??= "Off";
             config.JumpViHotkey ??= "Off";
             config.JumpZhHotkey ??= "Off";

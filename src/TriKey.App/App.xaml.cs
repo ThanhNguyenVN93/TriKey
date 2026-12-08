@@ -72,6 +72,7 @@ public partial class App : Application
             _ime.ModeChanged += OnModeChanged;
             _ime.ConfigChanged += OnConfigChanged;
             _ime.QuickToolsRequested += ToggleQuickTools;
+            _ime.SettingsRequested += ShowSettings;
             if (!_ime.Config.HideFloatingBar) _bar.Show();
             _ime.Start();
             if (_ime.Config.ShowSettingsOnStartup) ShowSettings();
@@ -252,6 +253,7 @@ public partial class App : Application
             if (mode == InputMode.ZH && !_ime!.Config.EnableChinese) continue;
             menu.Items.Add(mode.ToString(), null, (_, _) => _ime!.Router.SetMode(mode)).Tag = mode;
         }
+        menu.Items.Add($"{_ime!.T("menu.cyclehotkey")} ({_ime.Config.Hotkey})", null, (_, _) => _ime!.Router.Cycle());
         menu.Items.Add(new Forms.ToolStripSeparator());
 
         var hotkey = _ime!.Config.QuickToolsHotkey;
@@ -322,7 +324,7 @@ public partial class App : Application
 
         menu.Items.Add(new Forms.ToolStripSeparator());
         _boldMenuFont ??= new Drawing.Font(menu.Font, Drawing.FontStyle.Bold);
-        var settingsItem = new Forms.ToolStripMenuItem($"{_ime.T("menu.settings")} ({_ime.Config.Hotkey})", null,
+        var settingsItem = new Forms.ToolStripMenuItem(_ime.T("menu.settings"), null,
             (_, _) => ShowSettings()) { Font = _boldMenuFont };
         // Changing Font after construction doesn't resize the item, which left it
         // overlapping the item below when the bold text was wider than the default.
