@@ -48,6 +48,10 @@ public partial class SettingsWindow : Window
         Fill(HotkeyBox, ["Ctrl+Space", "Ctrl+Shift", "Alt+Z"], c.Hotkey);
         Fill(LanguageBox, ["vi", "en"], c.Language);
         Fill(QuickHotkeyBox, ["Ctrl+.", "Ctrl+Alt+E", "Alt+E", "Off"], c.QuickToolsHotkey);
+        var jumpOptions = new[] { "Off", "Alt+1", "Alt+2", "Alt+3", "Alt+4", "Alt+5", "Alt+6" };
+        Fill(JumpEnBox, jumpOptions, c.JumpEnHotkey);
+        Fill(JumpViBox, jumpOptions, c.JumpViHotkey);
+        Fill(JumpZhBox, jumpOptions, c.JumpZhHotkey);
         Fill(RuleModeBox, Compat.GetEnumValues<InputMode>(), InputMode.EN);
         Fill(CharsetBox, Compat.GetEnumValues<ViCharset>(), c.Vi.Charset);
         Fill(MethodBox, Compat.GetEnumValues<ViInputMethod>(), c.Vi.InputMethod);
@@ -215,6 +219,10 @@ public partial class SettingsWindow : Window
         HotkeyLabel.Text = t("wizard.hotkey");
         LanguageLabel.Text = t("general.language");
         QuickHotkeyLabel.Text = t("settings.quickhotkey");
+        JumpHotkeysLabel.Text = t("settings.jumphotkeys");
+        JumpEnLabel.Text = t("settings.jump.en");
+        JumpViLabel.Text = t("settings.jump.vi");
+        JumpZhLabel.Text = t("settings.jump.zh");
         StartupCheck.Content = t("general.startup");
         RunAsAdminCheck.Content = t("general.runasadmin");
         BypassUacCheck.Content = t("general.bypassuac");
@@ -380,10 +388,26 @@ public partial class SettingsWindow : Window
 
     private void OnSave(object sender, RoutedEventArgs e)
     {
+        var jumpEn = (string)JumpEnBox.SelectedItem;
+        var jumpVi = (string)JumpViBox.SelectedItem;
+        var jumpZh = (string)JumpZhBox.SelectedItem;
+        var assigned = new[] { jumpEn, jumpVi, jumpZh }.Where(x => x != "Off").ToList();
+        if (assigned.Count != assigned.Distinct(StringComparer.Ordinal).Count())
+        {
+            MessageBox.Show(this, _ime.Config.Language == "en"
+                ? "Two or more modes are assigned the same jump hotkey. Pick a different one for each."
+                : "Hai hoặc nhiều chế độ đang dùng chung một phím tắt nhảy nhanh. Hãy chọn phím khác nhau cho mỗi chế độ.",
+                "TriKey");
+            return;
+        }
+
         var c = _ime.Config;
         c.Hotkey = (string)HotkeyBox.SelectedItem;
         c.Language = (string)LanguageBox.SelectedItem;
         c.QuickToolsHotkey = (string)QuickHotkeyBox.SelectedItem;
+        c.JumpEnHotkey = jumpEn;
+        c.JumpViHotkey = jumpVi;
+        c.JumpZhHotkey = jumpZh;
         c.DarkMode = DarkCheck.IsChecked == true;
         c.AppAwareMode = AppAwareCheck.IsChecked == true;
         // Mutate in place: the engines hold references to these collections.
@@ -452,11 +476,12 @@ public partial class SettingsWindow : Window
         // Only when the user picked a different mode; app rules may have switched it meanwhile.
         var mode = (InputMode)ModeBox.SelectedItem;
         if (mode != _initialMode) _ime.Router.SetMode(mode);
+        var restartNow = needsElevationRestart && MessageBox.Show(this, _ime.Config.Language == "en"
+            ? "Run as Administrator needs a restart to take effect. Restart TriKey now? (Choosing No applies it the next time TriKey starts.)"
+            : "Chạy với quyền Admin cần khởi động lại để có hiệu lực. Khởi động lại TriKey ngay bây giờ không? (Chọn Không sẽ áp dụng vào lần TriKey khởi động kế tiếp.)",
+            "TriKey", MessageBoxButton.YesNo) == MessageBoxResult.Yes;
         Close();
-        if (needsElevationRestart)
-        {
-            ((App)Application.Current).RestartAsAdmin();
-        }
+        if (restartNow) ((App)Application.Current).RestartAsAdmin();
     }
 
     private void OnDonate(object sender, RoutedEventArgs e)

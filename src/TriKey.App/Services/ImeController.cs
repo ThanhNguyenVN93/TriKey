@@ -599,6 +599,10 @@ public sealed class ImeController : IDisposable
     private static bool IsModifier(uint vk) =>
         IsCtrlKey(vk) || IsShiftKey(vk) || vk is VkMenu or 0xA4 or 0xA5 or VkCapital or VkLWin or VkRWin;
 
+    /// <summary>Matches a "Alt+&lt;digit&gt;" hotkey string (e.g. "Alt+1") against a digit-row virtual-key code. "Off" never matches.</summary>
+    private static bool MatchesDigitHotkey(string hotkey, uint vk) =>
+        hotkey.Length == 5 && hotkey.StartsWith("Alt+", StringComparison.Ordinal) && vk == (uint)hotkey[4];
+
     private bool OnKeyUp(KBDLLHOOKSTRUCT data)
     {
         if (data.vkCode == _hotkeyHeldVk) _hotkeyHeldVk = 0;
@@ -656,6 +660,26 @@ public sealed class ImeController : IDisposable
                 });
             }
             return true;
+        }
+
+        if (alt && !shift && !win && (!ctrl || Down(0xA5)))   // ignore the phantom Ctrl that AltGr (right Alt) synthesizes
+        {
+            InputMode? jump = vk switch
+            {
+                _ when MatchesDigitHotkey(Config.JumpEnHotkey, vk) => InputMode.EN,
+                _ when MatchesDigitHotkey(Config.JumpViHotkey, vk) => InputMode.VI,
+                _ when MatchesDigitHotkey(Config.JumpZhHotkey, vk) => InputMode.ZH,
+                _ => null,
+            };
+            if (jump is { } mode)
+            {
+                if (_hotkeyHeldVk != vk)
+                {
+                    _hotkeyHeldVk = vk;
+                    Router.SetMode(mode);
+                }
+                return true;
+            }
         }
 
         if (IsModifier(vk) || SuspendComposition) return false;
