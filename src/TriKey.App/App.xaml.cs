@@ -22,6 +22,7 @@ public partial class App : Application
     private QuickToolsWindow? _quickTools;
     private SetupWizardWindow? _wizard;
     private DispatcherTimer? _notifyTimer;
+    private Forms.Timer? _trayClickTimer;
     private Drawing.Font? _boldMenuFont;
     private readonly Dictionary<InputMode, Drawing.Icon> _modeIcons = [];
 
@@ -171,7 +172,23 @@ public partial class App : Application
             Icon = _modeIcons.GetValueOrDefault(InputMode.EN, Drawing.SystemIcons.Application),
             Visible = true
         };
-        _tray.DoubleClick += (_, _) => ShowSettings();
+        // A single left-click cycles the mode; a double-click opens Settings instead.
+        // NotifyIcon fires MouseClick for both clicks of a double-click, so defer the
+        // cycle action until we know a second click isn't about to turn it into one.
+        _tray.MouseClick += (_, e) =>
+        {
+            if (e.Button != Forms.MouseButtons.Left) return;
+            _trayClickTimer ??= new Forms.Timer { Interval = Forms.SystemInformation.DoubleClickTime };
+            _trayClickTimer.Stop();
+            _trayClickTimer.Tick -= OnTrayClickTimerTick;
+            _trayClickTimer.Tick += OnTrayClickTimerTick;
+            _trayClickTimer.Start();
+        };
+        _tray.DoubleClick += (_, _) =>
+        {
+            _trayClickTimer?.Stop();
+            ShowSettings();
+        };
         if (!_ime.Config.EnableChinese) _ime.UnloadChineseIfDisabled();
         BuildTrayMenu();
         UpdateTray();
@@ -305,8 +322,13 @@ public partial class App : Application
 
         menu.Items.Add(new Forms.ToolStripSeparator());
         _boldMenuFont ??= new Drawing.Font(menu.Font, Drawing.FontStyle.Bold);
-        menu.Items.Add(new Forms.ToolStripMenuItem($"{_ime.T("menu.settings")} ({_ime.Config.Hotkey})", null,
-            (_, _) => ShowSettings()) { Font = _boldMenuFont });
+        var settingsItem = new Forms.ToolStripMenuItem($"{_ime.T("menu.settings")} ({_ime.Config.Hotkey})", null,
+            (_, _) => ShowSettings()) { Font = _boldMenuFont };
+        // Changing Font after construction doesn't resize the item, which left it
+        // overlapping the item below when the bold text was wider than the default.
+        settingsItem.AutoSize = false;
+        settingsItem.Size = Forms.TextRenderer.MeasureText(settingsItem.Text, _boldMenuFont) + new Drawing.Size(40, 8);
+        menu.Items.Add(settingsItem);
         menu.Items.Add(_ime.T("menu.guide"), null, (_, _) => new GuideWindow(_ime!).Show());
         menu.Items.Add(_ime.T("wizard.title"), null, (_, _) => ShowWizard());
         menu.Items.Add(_ime.T("update.check"), null, (_, _) => { ShowSettings(); _settings?.CheckUpdatesFromTray(); });
@@ -374,6 +396,12 @@ public partial class App : Application
         UpdateTray();
     }
 
+    private void OnTrayClickTimerTick(object? sender, EventArgs e)
+    {
+        _trayClickTimer!.Stop();
+        _ime!.Router.Cycle();
+    }
+
     private void ShowSettings()
     {
         if (_settings is null)
@@ -420,6 +448,8 @@ public partial class App : Application
     protected override void OnExit(ExitEventArgs e)
     {
         _notifyTimer?.Stop();
+        _trayClickTimer?.Stop();
+        _trayClickTimer?.Dispose();
         _ime?.Dispose();
         if (_tray is not null)
         {
