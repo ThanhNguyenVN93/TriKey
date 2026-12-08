@@ -114,6 +114,8 @@
                                 <ComboBox x:Name="LanguageBox" Margin="0,2,0,0"/>
                                 <TextBlock x:Name="QuickHotkeyLabel" Margin="0,6,0,0"/>
                                 <ComboBox x:Name="QuickHotkeyBox" Margin="0,2,0,0"/>
+                                <TextBlock x:Name="SettingsHotkeyLabel" Margin="0,6,0,0"/>
+                                <ComboBox x:Name="SettingsHotkeyBox" Margin="0,2,0,0"/>
                                 <TextBlock x:Name="JumpHotkeysLabel" Margin="0,10,0,0" FontWeight="SemiBold"/>
                                 <TextBlock x:Name="JumpEnLabel" Margin="0,6,0,0"/>
                                 <ComboBox x:Name="JumpEnBox" Margin="0,2,0,0"/>
