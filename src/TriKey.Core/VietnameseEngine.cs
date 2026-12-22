@@ -31,6 +31,13 @@ public sealed class VietnameseEngine : IEngine
     private bool _transformed;
     private bool _undone;
     private bool _standaloneW;
+    private bool _showingRawByCtrl;
+    private bool _latexActive;
+    private bool _prevSentencePunctuation;
+    private bool _shouldCapitalize;
+    private bool _pendingAutoSpace;
+    private readonly StringBuilder _latexBuffer = new();
+    private (string Raw, string Shown)? _lastSpaceWord;
     private int _lastToneRawLen = -1;
     private int _lastMarkRawLen = -1;
 
@@ -40,30 +47,64 @@ public sealed class VietnameseEngine : IEngine
         _macros = macros ?? new Dictionary<string, string>();
     }
 
-    public void Reset()
+    public void Reset() => ResetCore(clearSpaceSlip: true);
+
+    private void ResetCore(bool clearSpaceSlip)
     {
         _letters.Clear();
         _history.Clear();
         _raw.Clear();
         _tone = 0;
-        _locked = _transformed = _undone = _standaloneW = false;
+        _locked = _transformed = _undone = _standaloneW = _showingRawByCtrl = _latexActive = false;
+        _prevSentencePunctuation = _shouldCapitalize = _pendingAutoSpace = false;
+        if (clearSpaceSlip) _lastSpaceWord = null;
+        _latexBuffer.Clear();
         _lastToneRawLen = _lastMarkRawLen = -1;
     }
 
-    public EngineResult ProcessKey(KeyEvent key) => Process(key, englishOnly: false);
+    public EngineResult ProcessKey(KeyEvent key) => Process(key, englishOnly: false, allowMacro: true);
+
+    public EngineResult ProcessKey(KeyEvent key, bool allowMacro) => Process(key, englishOnly: false, allowMacro);
+
+    /// <summary>
+    /// Locks the current word against further transforms, or toggles between the Vietnamese
+    /// composed word and its raw ASCII keys ("Phím chốt chữ").
+    /// </summary>
+    public EngineResult ToggleRawOrLock()
+    {
+        if (_letters.Count == 0) return EngineResult.PassThrough;
+        _locked = true;
+        if (!_transformed) return EngineResult.PassThrough;
+
+        var composed = Encode(Display());
+        var raw = _raw.ToString();
+        if (composed == raw) return EngineResult.PassThrough;
+
+        _showingRawByCtrl = !_showingRawByCtrl;
+        var from = _showingRawByCtrl ? composed : raw;
+        var to = _showingRawByCtrl ? raw : composed;
+        var common = 0;
+        while (common < from.Length && common < to.Length && from[common] == to[common]) common++;
+        return new EngineResult
+        {
+            Handled = true,
+            BackspaceCount = from.Length - common,
+            CommitText = to[common..],
+        };
+    }
 
     /// <summary>EN mode: no Vietnamese transforms, only macro expansion (if enabled).</summary>
     public EngineResult ProcessMacroOnly(KeyEvent key)
     {
-        if (!_settings.MacroEnabled || !_settings.MacroInEnglishMode)
+        if ((!_settings.MacroEnabled || !_settings.MacroInEnglishMode) && !_settings.LatexSymbols)
         {
             Reset();
             return EngineResult.PassThrough;
         }
-        return Process(key, englishOnly: true);
+        return Process(key, englishOnly: true, allowMacro: _settings.MacroEnabled && _settings.MacroInEnglishMode);
     }
 
-    private EngineResult Process(KeyEvent key, bool englishOnly)
+    private EngineResult Process(KeyEvent key, bool englishOnly, bool allowMacro)
     {
         if (key.IsCtrl || key.IsAlt)
         {
@@ -73,12 +114,60 @@ public sealed class VietnameseEngine : IEngine
 
         if (key.VkCode == VkBack)
         {
+            _prevSentencePunctuation = _shouldCapitalize = _pendingAutoSpace = false;
+            if (_latexActive)
+            {
+                if (_latexBuffer.Length > 0) _latexBuffer.Length--;
+                else _latexActive = false;
+                return EngineResult.PassThrough;
+            }
             Backspace();
             return EngineResult.PassThrough;
         }
 
+        if (_settings.LatexSymbols)
+        {
+            if (_latexActive)
+            {
+                var lc = key.Char;
+                if ((lc >= 'a' && lc <= 'z') || (lc >= 'A' && lc <= 'Z'))
+                {
+                    _latexBuffer.Append(lc);
+                    return EngineResult.PassThrough;
+                }
+                var cmd = _latexBuffer.ToString();
+                var breakOut = key.VkCode == VkReturn ? "\n" : key.VkCode == VkTab ? "\t" : lc.ToString();
+                Reset();
+                if (cmd.Length > 0 && LatexSymbols.TryGetValue(cmd, out var sym) && (key.VkCode is VkReturn or VkTab || lc != '\0'))
+                {
+                    return new EngineResult
+                    {
+                        Handled = true,
+                        BackspaceCount = 1 + cmd.Length,
+                        CommitText = sym + breakOut,
+                    };
+                }
+                if (lc == '\\')
+                {
+                    _latexActive = true;
+                    return EngineResult.PassThrough;
+                }
+            }
+            else if (_letters.Count == 0 && key.Char == '\\')
+            {
+                _prevSentencePunctuation = _shouldCapitalize = _pendingAutoSpace = false;
+                _latexActive = true;
+                return EngineResult.PassThrough;
+            }
+        }
+
         if (key.VkCode is VkReturn or VkTab)
-            return EndWord(key.VkCode == VkReturn ? "\n" : "\t", englishOnly);
+        {
+            var res = EndWord(key.VkCode == VkReturn ? "\n" : "\t", englishOnly, allowMacro);
+            if (allowMacro && _settings.AutoCapitalize && key.VkCode == VkReturn)
+                _shouldCapitalize = true;
+            return res;
+        }
 
         var c = key.Char;
         if (c == '\0' || char.IsControl(c))
@@ -88,7 +177,49 @@ public sealed class VietnameseEngine : IEngine
             return EngineResult.PassThrough;
         }
 
-        if (!IsWordChar(c, englishOnly)) return EndWord(c.ToString(), englishOnly);
+        if (!IsWordChar(c, englishOnly))
+        {
+            var wasSentenceEnd = c is '.' or '!' or '?';
+            var wasAutoSpacePunct = c is '.' or ',' or '!' or '?' or ';' or ':';
+            var hadWordLetter = _letters.Count > 0 && char.IsLetter(BaseChar(_letters[^1]));
+            var prevPunct = _prevSentencePunctuation;
+
+            var res = EndWord(c.ToString(), englishOnly, allowMacro);
+
+            if (allowMacro && !englishOnly)
+            {
+                if (c == ' ' && prevPunct && _settings.AutoCapitalize)
+                    _shouldCapitalize = true;
+                else if (wasSentenceEnd && hadWordLetter && _settings.AutoCapitalize)
+                    _prevSentencePunctuation = true;
+
+                if (wasAutoSpacePunct && hadWordLetter && _settings.AutoSpaceAfterPunctuation)
+                {
+                    _pendingAutoSpace = true;
+                    if (wasSentenceEnd && _settings.AutoCapitalize) _shouldCapitalize = true;
+                }
+            }
+            return res;
+        }
+
+        var originalChar = c;
+        var prependSpace = false;
+        if (_pendingAutoSpace)
+        {
+            _pendingAutoSpace = false;
+            if (allowMacro && !englishOnly && _settings.AutoSpaceAfterPunctuation && ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')))
+                prependSpace = true;
+            else
+                _shouldCapitalize = false;
+        }
+
+        _prevSentencePunctuation = false;
+        if (_shouldCapitalize)
+        {
+            _shouldCapitalize = false;
+            if (allowMacro && !englishOnly && _settings.AutoCapitalize && c is >= 'a' and <= 'z')
+                c = char.ToUpperInvariant(c);
+        }
 
         var before = Encode(Display());
         _history.Add(new Snapshot([.. _letters], _tone, _raw.ToString(), _locked, _transformed, _undone,
@@ -97,7 +228,14 @@ public sealed class VietnameseEngine : IEngine
         if (englishOnly) _letters.Add(Plain(c));
         else Apply(c);
 
-        return Diff(before, Encode(Display()), Encode(c.ToString()), c);
+        var diff = Diff(before, Encode(Display()), originalChar.ToString(), originalChar);
+        if (!prependSpace) return diff;
+        return new EngineResult
+        {
+            Handled = true,
+            BackspaceCount = diff.Handled ? diff.BackspaceCount : 0,
+            CommitText = " " + (diff.Handled ? diff.CommitText : c.ToString()),
+        };
     }
 
     private bool IsWordChar(char c, bool englishOnly)
@@ -166,9 +304,14 @@ public sealed class VietnameseEngine : IEngine
         if (Display() != previous[..^1]) Reset();
     }
 
-    private EngineResult EndWord(string breakText, bool englishOnly)
+    private EngineResult EndWord(string breakText, bool englishOnly, bool allowMacro)
     {
         if (_letters.Count == 0)
+        {
+            Reset();
+            return EngineResult.PassThrough;
+        }
+        if (_showingRawByCtrl)
         {
             Reset();
             return EngineResult.PassThrough;
@@ -177,14 +320,61 @@ public sealed class VietnameseEngine : IEngine
         var shown = Display();
         var raw = _raw.ToString();
         string? replacement = null;
+        var prevSpaceWord = _lastSpaceWord;
+        _lastSpaceWord = null;
 
-        if (_settings.MacroEnabled && (_macros.TryGetValue(shown, out var expansion) || _macros.TryGetValue(raw, out expansion)))
-            replacement = expansion;
-        else if (!englishOnly && _settings.SpellCheck && _settings.AutoRestore && _transformed
-            && (!_undone || HasAnyMarkOrTone()) && !IsValidSyllable())
-            replacement = raw;
+        if (allowMacro && _settings.MacroEnabled && (_macros.TryGetValue(shown, out var expansion) || _macros.TryGetValue(raw, out expansion)))
+            replacement = ExpandMacroTokens(expansion);
+        else if (!englishOnly && (_settings.AutoRestore || _settings.ShortTyping || _settings.TypoCorrection || _settings.SpaceSlipCorrection))
+        {
+            if (_settings.SpaceSlipCorrection && prevSpaceWord is { } prev
+                && TrySpaceSlipCorrection(prev.Raw, prev.Shown, raw, shown) is { } slip)
+            {
+                ResetCore(clearSpaceSlip: false);
+                if (breakText == " ") _lastSpaceWord = (slip.NewCurrRaw, slip.NewCurrShown);
+                return new EngineResult
+                {
+                    Handled = true,
+                    BackspaceCount = slip.BackspaceCount,
+                    CommitText = slip.Replacement + breakText,
+                };
+            }
 
-        Reset();
+            var valid = IsValidSyllable() || (_settings.Teencode && IsValidTeencodeSyllable(raw));
+            if (EnglishMarkLookalikes.Contains(raw))
+            {
+                if (_transformed && _settings.AutoRestore) replacement = raw;
+            }
+            else
+            {
+                if (_settings.ShortTyping && (!valid || !VietnameseDict.Contains(shown)) && !EnglishWords.Contains(raw))
+                    replacement = TryShortTyping(raw);
+
+                if (replacement is null && !valid)
+                {
+                    if (_settings.TypoCorrection && !EnglishWords.Contains(raw))
+                        replacement = TryTypoCorrection(raw);
+
+                    if (replacement is null && _settings.AutoRestore && _transformed)
+                    {
+                        if (_settings.SpellCheck && (!_undone || HasAnyMarkOrTone()))
+                            replacement = TryElongatedWord(raw) ?? raw;
+                        else if (EnglishWords.Contains(raw))
+                            replacement = raw;
+                    }
+                }
+                else if (replacement is null && _settings.AutoRestore && _transformed
+                    && EnglishWords.Contains(raw) && !VietnameseDict.Contains(shown))
+                {
+                    replacement = raw;
+                }
+            }
+        }
+
+        var finalShown = replacement ?? shown;
+        ResetCore(clearSpaceSlip: false);
+        if (!englishOnly && breakText == " ")
+            _lastSpaceWord = (raw, finalShown);
         if (replacement is null || replacement == shown) return EngineResult.PassThrough;
         return new EngineResult
         {
@@ -206,7 +396,7 @@ public sealed class VietnameseEngine : IEngine
     {
         var k = char.ToLowerInvariant(c);
         if (k != 'w') _standaloneW = false;
-        if (!_locked && _letters.Count == 0 && _settings.SpellCheck && !_settings.AllowFJWZ
+        if (!_locked && _letters.Count == 0 && _settings.SpellCheck && !_settings.AllowFJWZ && !_settings.Teencode
             && _settings.InputMethod == ViInputMethod.Telex && k is 'f' or 'j' or 'z')
             _locked = true;
 
@@ -284,7 +474,7 @@ public sealed class VietnameseEngine : IEngine
             if (_tone == 0) return false;
             _tone = 0;
             _transformed = true;
-            _lastToneRawLen = -1;
+            _lastToneRawLen = _lastMarkRawLen = -1;
             return true;
         }
         if (_tone == tone)
@@ -583,4 +773,315 @@ public sealed class VietnameseEngine : IEngine
         ViCharset.VIQR => TextConverter.UnicodeToViqr(text),
         _ => text,
     };
+
+    // ---- English lookalikes & elongated words ----
+
+    private static string ExpandMacroTokens(string expansion)
+    {
+        if (!expansion.Contains('$')) return expansion;
+        var now = DateTime.Now;
+        return expansion
+            .Replace("$DATE", now.ToString("dd/MM/yyyy"))
+            .Replace("$TIME", now.ToString("HH:mm:ss"));
+    }
+
+    private static readonly HashSet<string> TeencodeInitials = new(StringComparer.Ordinal)
+    {
+        "", "b", "c", "ch", "d", "đ", "g", "gh", "gi", "h", "k", "kh", "l", "m", "n", "ng", "ngh", "nh",
+        "p", "ph", "qu", "r", "s", "t", "th", "tr", "v", "x",
+        "f", "j", "w", "z", "dz", "ck", "nk", "dh", "bh",
+    };
+
+    private static readonly HashSet<string> TeencodeFinals = new(StringComparer.Ordinal)
+    {
+        "", "c", "ch", "k", "m", "n", "ng", "nh", "p", "t",
+        "g", "ck", "nk", "q", "w", "x", "z", "j",
+    };
+
+    private static readonly HashSet<string> TeencodeOverEnglish = new(StringComparer.OrdinalIgnoreCase) { "was" };
+
+    private bool IsValidTeencodeSyllable(string raw)
+    {
+        if (EnglishWords.Contains(raw) && !TeencodeOverEnglish.Contains(raw)) return false;
+        var letters = Normalized();
+        var text = new string(letters.Select(BaseChar).ToArray());
+        var (start, end) = VowelCluster(letters);
+        if (start >= letters.Length) return false;
+
+        var initial = text[..start];
+        var nucleus = text[start..end];
+        var final = text[end..];
+        var initialOk = TeencodeInitials.Contains(initial) || (initial == "g" && nucleus.StartsWith('i'));
+        return initialOk && Nuclei.Contains(nucleus) && TeencodeFinals.Contains(final);
+    }
+
+    private static readonly Dictionary<string, string> LatexSymbols = new(StringComparer.Ordinal)
+    {
+        ["alpha"] = "α", ["beta"] = "β", ["gamma"] = "γ", ["delta"] = "δ", ["epsilon"] = "ε",
+        ["theta"] = "θ", ["lambda"] = "λ", ["mu"] = "μ", ["pi"] = "π", ["sigma"] = "σ",
+        ["phi"] = "φ", ["omega"] = "ω", ["Gamma"] = "Γ", ["Delta"] = "Δ", ["Theta"] = "Θ",
+        ["Sigma"] = "Σ", ["Omega"] = "Ω",
+        ["sum"] = "∑", ["prod"] = "∏", ["int"] = "∫", ["infty"] = "∞", ["sqrt"] = "√",
+        ["pm"] = "±", ["times"] = "×", ["div"] = "÷", ["cdot"] = "·",
+        ["leq"] = "≤", ["geq"] = "≥", ["neq"] = "≠", ["approx"] = "≈", ["equiv"] = "≡",
+        ["to"] = "→", ["rightarrow"] = "→", ["leftarrow"] = "←", ["Rightarrow"] = "⇒", ["Leftrightarrow"] = "⇔",
+        ["forall"] = "∀", ["exists"] = "∃", ["in"] = "∈", ["notin"] = "∉",
+        ["subset"] = "⊂", ["cup"] = "∪", ["cap"] = "∩", ["emptyset"] = "∅", ["degree"] = "°",
+    };
+
+    private static readonly HashSet<string> EnglishMarkLookalikes = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "diets", "eur", "hues", "liens", "miens", "techs", "tues", "yens",
+    };
+
+    private static readonly HashSet<string> EnglishElongateStems = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "there", "where", "here", "tree", "trees", "free", "agree", "see", "three", "bee", "knee",
+    };
+
+    private static readonly Lazy<HashSet<string>> LazyEnglishWords = new(LoadEnglishWords);
+    private static readonly Lazy<HashSet<string>> LazyVietnameseDict = new(LoadVietnameseDict);
+
+    private static HashSet<string> EnglishWords => LazyEnglishWords.Value;
+    private static HashSet<string> VietnameseDict => LazyVietnameseDict.Value;
+
+    private static HashSet<string> LoadVietnameseDict()
+    {
+        var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var asm = typeof(VietnameseEngine).Assembly;
+        using var stream = asm.GetManifestResourceStream("TriKey.Core.Data.vietnamese_cm.dict");
+        if (stream is null) return set;
+        using var reader = new StreamReader(stream, Encoding.UTF8);
+        while (reader.ReadLine() is { } line)
+        {
+            var trimmed = line.Trim();
+            if (trimmed.Length > 0) set.Add(trimmed);
+        }
+        return set;
+    }
+
+    private ViSettings CreateProbeSettings() => new()
+    {
+        InputMethod = _settings.InputMethod,
+        Charset = ViCharset.Unicode,
+        FreeMarking = _settings.FreeMarking,
+        ModernTone = _settings.ModernTone,
+        SpellCheck = true,
+        AutoRestore = false,
+        AllowFJWZ = _settings.AllowFJWZ,
+        QuickTelex = _settings.QuickTelex,
+        MacroEnabled = false,
+    };
+
+    private string? ProbeDictionaryWord(string candidateKeys, ViSettings probeSettings)
+    {
+        var engine = new VietnameseEngine(probeSettings);
+        foreach (var ch in candidateKeys) engine.ProcessKey(new KeyEvent(0, ch));
+        if (!engine.IsValidSyllable()) return null;
+        var word = engine.Display();
+        return VietnameseDict.Contains(word) ? word : null;
+    }
+
+    /// <summary>
+    /// Expands short onsets (z→đ, f→ph, j→gi, q→qu) and short finals (g→ng, h→nh, k→ch)
+    /// when the expanded form produces a known Vietnamese dictionary word.
+    /// </summary>
+    private string? TryShortTyping(string raw)
+    {
+        if (raw.Length < 2 || _settings.InputMethod is not (ViInputMethod.Telex or ViInputMethod.VNI)) return null;
+        foreach (var ch in raw)
+            if (!((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (_settings.InputMethod == ViInputMethod.VNI && ch is >= '0' and <= '9')))
+                return null;
+
+        var probeSettings = CreateProbeSettings();
+        var onsetVariants = new List<string>(2) { raw };
+        var first = char.ToLowerInvariant(raw[0]);
+        var dExpanded = _settings.InputMethod == ViInputMethod.VNI ? "d9" : "dd";
+        var onsetExpansion = first switch
+        {
+            'z' => char.IsUpper(raw[0]) ? dExpanded.ToUpperInvariant() : dExpanded,
+            'f' => char.IsUpper(raw[0]) ? "Ph" : "ph",
+            'j' => char.IsUpper(raw[0]) ? "Gi" : "gi",
+            'q' when raw.Length > 1 && char.ToLowerInvariant(raw[1]) != 'u' => char.IsUpper(raw[0]) ? "Qu" : "qu",
+            _ => null,
+        };
+        if (onsetExpansion is not null) onsetVariants.Add(onsetExpansion + raw[1..]);
+
+        foreach (var variant in onsetVariants)
+        {
+            if (variant != raw && ProbeDictionaryWord(variant, probeSettings) is { } onsetWord)
+                return onsetWord;
+
+            // Check short final at the very end, or immediately before a trailing tone key.
+            var finalPos = variant.Length - 1;
+            if (finalPos >= 2 && IsToneKey(variant[^1])) finalPos--;
+            if (finalPos < 1) continue;
+
+            var last = char.ToLowerInvariant(variant[finalPos]);
+            var finalExpansion = last switch
+            {
+                'g' => "ng",
+                'h' => "nh",
+                'k' => "ch",
+                _ => null,
+            };
+            if (finalExpansion is null) continue;
+            if (char.IsUpper(variant[finalPos])) finalExpansion = finalExpansion.ToUpperInvariant();
+
+            var expanded = variant[..finalPos] + finalExpansion + variant[(finalPos + 1)..];
+            if (ProbeDictionaryWord(expanded, probeSettings) is { } finalWord)
+                return finalWord;
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// Fixes single adjacent-key transpositions (e.g. "phmis" → "phím") when a unique
+    /// transposition yields a valid Vietnamese dictionary word.
+    /// </summary>
+    private string? TryTypoCorrection(string raw)
+    {
+        if (raw.Length < 3 || raw.Length > 10) return null;
+        foreach (var ch in raw)
+            if (!((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z'))) return null;
+
+        var probeSettings = CreateProbeSettings();
+        string? match = null;
+        var chars = raw.ToCharArray();
+        for (var i = 0; i + 1 < chars.Length; i++)
+        {
+            if (chars[i] == chars[i + 1]) continue;
+            (chars[i], chars[i + 1]) = (chars[i + 1], chars[i]);
+            var swapped = new string(chars);
+            (chars[i], chars[i + 1]) = (chars[i + 1], chars[i]);
+
+            if (EnglishWords.Contains(swapped)) continue;
+            if (ProbeDictionaryWord(swapped, probeSettings) is not { } candidate) continue;
+            if (match is not null && !string.Equals(match, candidate, StringComparison.OrdinalIgnoreCase))
+                return null; // Ambiguous transposition: leave as typed.
+            match = candidate;
+        }
+        return match;
+    }
+
+    private (int BackspaceCount, string Replacement, string NewCurrRaw, string NewCurrShown)? TrySpaceSlipCorrection(
+        string prevRaw, string prevShown, string currRaw, string currShown)
+    {
+        if (prevRaw.Length < 2 || currRaw.Length < 2) return null;
+        if (EnglishWords.Contains(prevRaw) || EnglishWords.Contains(currRaw)) return null;
+        if (VietnameseDict.Contains(currShown)) return null;
+
+        var probeSettings = CreateProbeSettings();
+        // Case 1: Space typed 1 key early (e.g. "truowc sddi" -> "trước đi").
+        if (!VietnameseDict.Contains(prevShown) || "sfrxjwcmnpt".Contains(char.ToLowerInvariant(currRaw[0])))
+        {
+            var candPrevRaw = prevRaw + currRaw[0];
+            var candCurrRaw = currRaw[1..];
+            if (!EnglishWords.Contains(candPrevRaw) && !EnglishWords.Contains(candCurrRaw)
+                && ProbeDictionaryWord(candPrevRaw, probeSettings) is { } fixedPrev
+                && ProbeDictionaryWord(candCurrRaw, probeSettings) is { } fixedCurr)
+            {
+                var bs = Encode(prevShown).Length + 1 + Encode(currShown).Length;
+                return (bs, Encode(fixedPrev) + " " + Encode(fixedCurr), candCurrRaw, fixedCurr);
+            }
+        }
+
+        // Case 2: Space typed 1 key late (e.g. "lamfv ieecj" -> "làm việc").
+        if (!VietnameseDict.Contains(prevShown))
+        {
+            var candPrevRaw = prevRaw[..^1];
+            var candCurrRaw = prevRaw[^1] + currRaw;
+            if (!EnglishWords.Contains(candPrevRaw) && !EnglishWords.Contains(candCurrRaw)
+                && ProbeDictionaryWord(candPrevRaw, probeSettings) is { } fixedPrev
+                && ProbeDictionaryWord(candCurrRaw, probeSettings) is { } fixedCurr)
+            {
+                var bs = Encode(prevShown).Length + 1 + Encode(currShown).Length;
+                return (bs, Encode(fixedPrev) + " " + Encode(fixedCurr), candCurrRaw, fixedCurr);
+            }
+        }
+        return null;
+    }
+
+    private static HashSet<string> LoadEnglishWords()
+    {
+        var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var asm = typeof(VietnameseEngine).Assembly;
+        using var stream = asm.GetManifestResourceStream("TriKey.Core.Data.english_words.txt");
+        if (stream is null) return set;
+        using var reader = new StreamReader(stream, Encoding.UTF8);
+        while (reader.ReadLine() is { } line)
+        {
+            var trimmed = line.Trim();
+            if (trimmed.Length > 0) set.Add(trimmed);
+        }
+        return set;
+    }
+
+    /// <summary>
+    /// Handles words stretched by holding the last letter (e.g. "afaaa" -> "àaaa", "ooiiii" -> "ôiiii")
+    /// unless the stem is a known English word.
+    /// </summary>
+    private string? TryElongatedWord(string raw)
+    {
+        if (raw.Length < 3) return null;
+        foreach (var ch in raw)
+            if (!((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z'))) return null;
+
+        return TryHeldRun(raw, toneChar: null)
+            ?? (raw.Length >= 4 && IsToneKey(raw[^1]) && char.ToLowerInvariant(raw[^2]) != char.ToLowerInvariant(raw[^1])
+                ? TryHeldRun(raw[..^1], raw[^1])
+                : null);
+    }
+
+    private bool IsToneKey(char ch)
+    {
+        var k = char.ToLowerInvariant(ch);
+        return _settings.InputMethod switch
+        {
+            ViInputMethod.VNI => ch is >= '1' and <= '5',
+            ViInputMethod.VIQR => ch is '\'' or '`' or '?' or '~' or '.',
+            _ => k is 's' or 'f' or 'r' or 'x' or 'j',
+        };
+    }
+
+    private string? TryHeldRun(string keys, char? toneChar)
+    {
+        var held = char.ToLowerInvariant(keys[^1]);
+        var run = 0;
+        for (var i = keys.Length - 1; i >= 0 && char.ToLowerInvariant(keys[i]) == held; i--) run++;
+        if (run < 2) return null;
+
+        for (var end = keys.Length - run + 1; end <= keys.Length; end++)
+        {
+            var probe = toneChar is { } t ? keys[..end] + t : keys[..end];
+            if (EnglishWords.Contains(probe) || EnglishElongateStems.Contains(probe)) return null;
+        }
+
+        var probeSettings = new ViSettings
+        {
+            InputMethod = _settings.InputMethod,
+            Charset = ViCharset.Unicode,
+            FreeMarking = _settings.FreeMarking,
+            ModernTone = _settings.ModernTone,
+            SpellCheck = true,
+            AutoRestore = false,
+            AllowFJWZ = _settings.AllowFJWZ,
+            QuickTelex = _settings.QuickTelex,
+            MacroEnabled = false,
+        };
+
+        var minSplit = Math.Max(1, keys.Length - run);
+        for (var n = minSplit; n < keys.Length - 1; n++)
+        {
+            var wordKeys = toneChar is { } t ? keys[..n] + t : keys[..n];
+            var copies = keys[n..];
+            var engine = new VietnameseEngine(probeSettings);
+            foreach (var ch in wordKeys) engine.ProcessKey(new KeyEvent(0, ch));
+            if (!engine._transformed || !engine.IsValidSyllable() || engine._letters.Count == 0) continue;
+            var lastBase = engine._letters[^1].Base;
+            if (lastBase != held) continue;
+            return engine.Display() + copies;
+        }
+        return null;
+    }
 }

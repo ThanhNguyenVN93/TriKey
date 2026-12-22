@@ -601,6 +601,144 @@ string SimulateTyping(IEngine engine, string keys)
     }
 }
 
+// 9. Ngosen-inspired VI enhancements (English lookalikes, elongated words, RetypeBuffer)
+{
+    var vi = new VietnameseEngine(new ViSettings());
+    foreach (var lookalike in new[] { "diets", "hues", "liens", "miens", "techs", "tues", "yens", "eur" })
+    {
+        vi.Reset();
+        Assert(SimulateTyping(vi, lookalike + " ") == lookalike + " ", $"VI.EnglishLookalike_{lookalike}");
+    }
+
+    vi.Reset();
+    Assert(SimulateTyping(vi, "afaaa ") == "àaaa ", "VI.Elongated_afaaa");
+    vi.Reset();
+    Assert(SimulateTyping(vi, "ooiiii ") == "ôiiii ", "VI.Elongated_ooiiii");
+    vi.Reset();
+    var thereeeOut = SimulateTyping(vi, "thereee ");
+    Assert(thereeeOut == "thereee ", $"VI.Elongated_English_thereee (got: '{thereeeOut}')");
+
+    var retype = new RetypeBuffer();
+    foreach (var ch in "tieengs vieetj") retype.NoteChar(ch);
+    var res1 = retype.Replay(new ViSettings());
+    Assert(res1 is { BackspaceCount: 12, Replacement: "ếng việt" }, "VI.RetypeBuffer_Basic");
+    Assert(!retype.HasText, "VI.RetypeBuffer_ClearedAfterReplay");
+
+    foreach (var ch in "hello world") retype.NoteChar(ch);
+    Assert(retype.Replay(new ViSettings()) is null, "VI.RetypeBuffer_PlainEnglish_NoOp");
+
+    foreach (var ch in "server tieengs") retype.NoteChar(ch);
+    var res2 = retype.Replay(new ViSettings());
+    Assert(res2 is { BackspaceCount: 5, Replacement: "ếng" },
+        $"VI.RetypeBuffer_MixedEnglishAndVietnamese (got: {res2?.BackspaceCount}, '{res2?.Replacement}')");
+
+    Assert(ModeRouter.IsTerminalOrCodeEditorProcess("WindowsTerminal.exe")
+           && ModeRouter.IsTerminalOrCodeEditorProcess("Code.exe")
+           && ModeRouter.IsTerminalOrCodeEditorProcess("Cursor.exe")
+           && !ModeRouter.IsTerminalOrCodeEditorProcess("WINWORD.EXE"),
+        "ModeRouter.IsTerminalOrCodeEditorProcess");
+
+    var viMacro = new VietnameseEngine(new ViSettings(), new Dictionary<string, string> { ["ko"] = "không" });
+    foreach (var ch in "ko") viMacro.ProcessKey(new KeyEvent(0, ch), allowMacro: false);
+    var suppressed = viMacro.ProcessKey(new KeyEvent(0x20, ' '), allowMacro: false);
+    Assert(!suppressed.Handled, "VI.MacroSuppressed_InTerminalOrIde");
+
+    var viCtrl = new VietnameseEngine(new ViSettings());
+    foreach (var ch in "tieengs") viCtrl.ProcessKey(new KeyEvent(0, ch));
+    var toRaw = viCtrl.ToggleRawOrLock();
+    Assert(toRaw.Handled && toRaw.BackspaceCount == 3 && toRaw.CommitText == "eengs", "VI.CtrlToggle_ToRaw");
+    var toVi = viCtrl.ToggleRawOrLock();
+    Assert(toVi.Handled && toVi.BackspaceCount == 5 && toVi.CommitText == "ếng", "VI.CtrlToggle_BackToVi");
+
+    Assert(TextConverter.ConvertLegacyToUnicode("Vieät Nam") == "Việt Nam", "TextConverter.ConvertLegacy_VNI");
+    Assert(TextConverter.ConvertLegacyToUnicode(TextConverter.UnicodeToTcvn("Tiếng Việt")) == "Tiếng Việt",
+        "TextConverter.ConvertLegacy_TCVN3");
+    Assert(TextConverter.ConvertLegacyToUnicode("Tiếng Việt") == "Tiếng Việt", "TextConverter.ConvertLegacy_Unicode");
+
+    var viDate = new VietnameseEngine(new ViSettings(), new Dictionary<string, string>
+    {
+        ["dt"] = "$DATE $TIME",
+    });
+    var dateOut = SimulateTyping(viDate, "dt ");
+    Assert(dateOut.Length == "dd/MM/yyyy HH:mm:ss ".Length && dateOut[2] == '/' && dateOut[5] == '/' && dateOut[13] == ':',
+        "VI.Macro_DateTimeTokens");
+
+    var parsedMacros = MacroFileHelper.Parse(";DO NOT DELETE THIS LINE*** version=1 ***\n# comment\nko:không\ndc=được\ncv\tcông việc\n");
+    Assert(parsedMacros.Count == 3 && parsedMacros["ko"] == "không" && parsedMacros["dc"] == "được" && parsedMacros["cv"] == "công việc",
+        "MacroFileHelper.Parse_UniKeyAndEvKeyFormat");
+    var roundTripped = MacroFileHelper.Parse(MacroFileHelper.Format(parsedMacros));
+    Assert(roundTripped.Count == 3 && roundTripped["ko"] == "không", "MacroFileHelper.RoundTrip");
+
+    var viTeencode = new VietnameseEngine(new ViSettings { Teencode = true });
+    Assert(SimulateTyping(viTeencode, "zaayj ") == "zậy ", "VI.Teencode_zay");
+    viTeencode.Reset();
+    Assert(SimulateTyping(viTeencode, "fair ") == "fải ", "VI.Teencode_fai");
+    viTeencode.Reset();
+    Assert(SimulateTyping(viTeencode, "ddag ") == "đag ", "VI.Teencode_dag");
+    var viTeencodeFjwz = new VietnameseEngine(new ViSettings { Teencode = true, AllowFJWZ = true });
+    Assert(SimulateTyping(viTeencodeFjwz, "was ") == "wá ", "VI.Teencode_was");
+
+    var viLatex = new VietnameseEngine(new ViSettings { LatexSymbols = true });
+    Assert(SimulateTyping(viLatex, "\\alpha ") == "α ", "VI.Latex_alpha");
+    viLatex.Reset();
+    Assert(SimulateTyping(viLatex, "\\sum ") == "∑ ", "VI.Latex_sum");
+    viLatex.Reset();
+    Assert(SimulateTyping(viLatex, "\\leq ") == "≤ ", "VI.Latex_leq");
+    viLatex.Reset();
+    Assert(SimulateTyping(viLatex, "\\unknown ") == "\\unknown ", "VI.Latex_UnknownUnchanged");
+
+    var viCap = new VietnameseEngine(new ViSettings { AutoCapitalize = true });
+    Assert(SimulateTyping(viCap, "chao. banj") == "chao. Bạn", "VI.AutoCapitalize_AfterPeriodSpace");
+    viCap.Reset();
+    Assert(SimulateTyping(viCap, "chao\nbanj") == "chao\nBạn", "VI.AutoCapitalize_AfterEnter");
+    viCap.Reset();
+    Assert(SimulateTyping(viCap, "1.5 kg") == "1.5 kg", "VI.AutoCapitalize_SkipsDecimal");
+
+    var viCapSpace = new VietnameseEngine(new ViSettings { AutoCapitalize = true, AutoSpaceAfterPunctuation = true });
+    Assert(SimulateTyping(viCapSpace, "chaof.banj") == "chào. Bạn", "VI.AutoSpaceAndCap_AfterPeriod");
+    viCapSpace.Reset();
+    Assert(SimulateTyping(viCapSpace, "mootj,hai") == "một, hai", "VI.AutoSpace_AfterComma");
+    viCapSpace.Reset();
+    Assert(SimulateTyping(viCapSpace, "1.5") == "1.5", "VI.AutoSpace_SkipsDecimal");
+
+    var viShort = new VietnameseEngine(new ViSettings { ShortTyping = true });
+    Assert(SimulateTyping(viShort, "khoog ") == "không ", "VI.ShortTyping_khoog");
+    viShort.Reset();
+    Assert(SimulateTyping(viShort, "saks ") == "sách ", "VI.ShortTyping_saks");
+    viShort.Reset();
+    Assert(SimulateTyping(viShort, "zuowcj ") == "được ", "VI.ShortTyping_zuowcj");
+    viShort.Reset();
+    Assert(SimulateTyping(viShort, "fair ") == "phải ", "VI.ShortTyping_fair");
+
+    var viShortVni = new VietnameseEngine(new ViSettings { InputMethod = ViInputMethod.VNI, ShortTyping = true });
+    Assert(SimulateTyping(viShortVni, "zuo7c5 ") == "được ", "VI.ShortTyping_VNI_zuo7c5");
+
+    var viTypo = new VietnameseEngine(new ViSettings { TypoCorrection = true });
+    Assert(SimulateTyping(viTypo, "phmis ") == "phím ", "VI.TypoCorrection_phmis");
+    viTypo.Reset();
+    Assert(SimulateTyping(viTypo, "phmi ") == "phim ", "VI.TypoCorrection_phmi");
+    viTypo.Reset();
+    Assert(SimulateTyping(viTypo, "affair ") == "affair ", "VI.TypoCorrection_PreservesEnglish");
+
+    var viSlip = new VietnameseEngine(new ViSettings { SpaceSlipCorrection = true });
+    Assert(SimulateTyping(viSlip, "truowc sddi ") == "trước đi ", "VI.SpaceSlip_Early_truowc_sddi");
+    viSlip.Reset();
+    Assert(SimulateTyping(viSlip, "lamfv ieecj ") == "làm việc ", "VI.SpaceSlip_Late_lamfv_ieecj");
+
+    Assert(ModeRouter.IsTerminalProcess("WindowsTerminal.exe") && !ModeRouter.IsTerminalProcess("Code.exe"),
+        "ModeRouter.IsTerminalProcess");
+
+    var vim = new VimModeTracker();
+    Assert(!vim.IsNormalOrCommandMode, "VimModeTracker.InitialInsert");
+    vim.OnKey(0x1B, '\0', false);
+    Assert(vim.IsNormalOrCommandMode, "VimModeTracker.EscEntersNormal");
+    vim.OnKey(0, 'd', false);
+    vim.OnKey(0, 'd', false);
+    Assert(vim.IsNormalOrCommandMode, "VimModeTracker.StayNormalOnDd");
+    vim.OnKey(0, 'i', false);
+    Assert(!vim.IsNormalOrCommandMode, "VimModeTracker.IEntersInsert");
+}
+
 Console.WriteLine($"\nSummary: {passed} passed, {failed} failed.");
 return failed == 0 ? 0 : 1;
 
