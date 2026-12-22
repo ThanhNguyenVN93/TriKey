@@ -86,13 +86,19 @@
         <DockPanel Margin="0,8,0,0">
             <Button x:Name="ExpandButton" DockPanel.Dock="Left" Click="OnToggleExpanded"/>
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                <Button x:Name="DiagButton" Click="OnDiagnostics"/>
                 <Button x:Name="DonateButton" Click="OnDonate"/>
                 <Button x:Name="FeedbackButton" Click="OnFeedback"/>
                 <Button x:Name="UpdateButton" Click="OnCheckUpdates"/>
-                <Button x:Name="SaveButton" Click="OnSave" Background="{DynamicResource AccentBrush}" Foreground="White" FontWeight="SemiBold" BorderThickness="0"/>
-                <Button x:Name="CancelButton" Click="OnCancel"/>
+                <Button x:Name="CloseButton" Click="OnClose" Background="{DynamicResource AccentBrush}" Foreground="White" FontWeight="SemiBold" BorderThickness="0"/>
             </StackPanel>
         </DockPanel>
+
+        <Grid x:Name="SearchBar" Margin="0,8,0,0" Visibility="Collapsed">
+            <TextBox x:Name="SearchBox" Padding="8,5" TextChanged="OnSearchTextChanged"/>
+            <TextBlock x:Name="SearchPlaceholder" IsHitTestVisible="False" VerticalAlignment="Center"
+                       Margin="10,0,0,0" Opacity="0.55"/>
+        </Grid>
 
         <TabControl x:Name="Tabs" Height="430" Margin="0,8,0,0">
             <TabItem x:Name="SystemTab">
@@ -102,10 +108,10 @@
                             <StackPanel Margin="6">
                                 <CheckBox x:Name="StartupCheck" Checked="OnStartupOptionChanged" Unchecked="OnStartupOptionChanged"/>
                                 <CheckBox x:Name="RunAsAdminCheck" Margin="18,2,0,0" Checked="OnStartupOptionChanged" Unchecked="OnStartupOptionChanged"/>
-                                <CheckBox x:Name="BypassUacCheck" Margin="36,2,0,0"/>
+                                <CheckBox x:Name="BypassUacCheck" Margin="36,2,0,0" Checked="OnStartupOptionChanged" Unchecked="OnStartupOptionChanged"/>
                                 <CheckBox x:Name="ShowOnStartupCheck"/>
                                 <CheckBox x:Name="HideBarCheck"/>
-                                <CheckBox x:Name="EnableZhCheck"/>
+                                <CheckBox x:Name="EnableZhCheck" Checked="OnEnableChineseChanged" Unchecked="OnEnableChineseChanged"/>
                                 <CheckBox x:Name="AutoUpdateCheck"/>
                                 <CheckBox x:Name="BeepCheck"/>
                                 <CheckBox x:Name="NotifyCheck"/>
@@ -114,6 +120,10 @@
                                 <ComboBox x:Name="LanguageBox" Margin="0,2,0,0"/>
                                 <TextBlock x:Name="QuickHotkeyLabel" Margin="0,6,0,0"/>
                                 <ComboBox x:Name="QuickHotkeyBox" Margin="0,2,0,0"/>
+                                <TextBlock x:Name="SettingsHotkeyLabel" Margin="0,6,0,0"/>
+                                <ComboBox x:Name="SettingsHotkeyBox" Margin="0,2,0,0"/>
+                                <TextBlock x:Name="ConvertHotkeyLabel" Margin="0,6,0,0"/>
+                                <ComboBox x:Name="ConvertHotkeyBox" Margin="0,2,0,0"/>
                             </StackPanel>
                         </GroupBox>
                     </StackPanel>
@@ -132,6 +142,15 @@
                                 <CheckBox x:Name="QuickTelexCheck"/>
                                 <CheckBox x:Name="ClipboardCheck"/>
                                 <CheckBox x:Name="FixBrowserSuggestCheck"/>
+                                <CheckBox x:Name="RetypeCheck"/>
+                                <CheckBox x:Name="TeencodeCheck"/>
+                                <CheckBox x:Name="LatexCheck"/>
+                                <CheckBox x:Name="AutoCapitalizeCheck"/>
+                                <CheckBox x:Name="AutoSpaceCheck"/>
+                                <CheckBox x:Name="ShortTypingCheck"/>
+                                <CheckBox x:Name="TypoCheck"/>
+                                <CheckBox x:Name="SpaceSlipCheck"/>
+                                <CheckBox x:Name="VimModeCheck"/>
                             </StackPanel>
                         </GroupBox>
                         <GroupBox x:Name="MacroGroup" Foreground="{DynamicResource TextBrush}">
@@ -150,6 +169,8 @@
                         <TextBlock x:Name="MacroListLabel" Margin="0,0,0,2"/>
                         <ListBox x:Name="MacroList" Height="140"/>
                         <DockPanel>
+                            <Button x:Name="ExportMacrosButton" DockPanel.Dock="Right" Click="OnExportMacros"/>
+                            <Button x:Name="ImportMacrosButton" DockPanel.Dock="Right" Click="OnImportMacros"/>
                             <Button x:Name="RemoveMacroButton" DockPanel.Dock="Right" Click="OnRemoveMacro"/>
                             <Button x:Name="AddMacroButton" DockPanel.Dock="Right" Click="OnAddMacro"/>
                             <TextBox x:Name="MacroKeyBox" Width="100"/>
@@ -195,5 +216,14 @@
                 </ScrollViewer>
             </TabItem>
         </TabControl>
+
+        <Border x:Name="ToastBorder" Visibility="Collapsed" Margin="0,8,0,0" Padding="10,6"
+                Background="{DynamicResource ElevatedBrush}" BorderBrush="{DynamicResource AccentBrush}"
+                BorderThickness="1" CornerRadius="6">
+            <DockPanel>
+                <Button x:Name="UndoButton" DockPanel.Dock="Right" Padding="10,3" Click="OnUndoToast"/>
+                <TextBlock x:Name="ToastText" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+            </DockPanel>
+        </Border>
     </StackPanel>
 </Window>

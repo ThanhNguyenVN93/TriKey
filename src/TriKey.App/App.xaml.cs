@@ -21,6 +21,7 @@ public partial class App : Application
     private SettingsWindow? _settings;
     private QuickToolsWindow? _quickTools;
     private SetupWizardWindow? _wizard;
+    private ModeOsdWindow? _osd;
     private DispatcherTimer? _notifyTimer;
     private Drawing.Font? _boldMenuFont;
     private readonly Dictionary<InputMode, Drawing.Icon> _modeIcons = [];
@@ -71,6 +72,7 @@ public partial class App : Application
             _ime.ModeChanged += OnModeChanged;
             _ime.ConfigChanged += OnConfigChanged;
             _ime.QuickToolsRequested += ToggleQuickTools;
+            _ime.SettingsRequested += ShowSettings;
             if (!_ime.Config.HideFloatingBar) _bar.Show();
             _ime.Start();
             if (_ime.Config.ShowSettingsOnStartup) ShowSettings();
@@ -171,6 +173,7 @@ public partial class App : Application
             Icon = _modeIcons.GetValueOrDefault(InputMode.EN, Drawing.SystemIcons.Application),
             Visible = true
         };
+        _tray.MouseClick += (_, e) => { if (e.Button == Forms.MouseButtons.Left) _ime?.Router.Cycle(); };
         _tray.DoubleClick += (_, _) => ShowSettings();
         if (!_ime.Config.EnableChinese) _ime.UnloadChineseIfDisabled();
         BuildTrayMenu();
@@ -182,6 +185,7 @@ public partial class App : Application
         using var bmp = new Drawing.Bitmap(32, 32, Drawing.Imaging.PixelFormat.Format32bppArgb);
         using var g = Drawing.Graphics.FromImage(bmp);
         g.SmoothingMode = Drawing.Drawing2D.SmoothingMode.AntiAlias;
+        g.PixelOffsetMode = Drawing.Drawing2D.PixelOffsetMode.HighQuality;
         g.TextRenderingHint = Drawing.Text.TextRenderingHint.AntiAliasGridFit;
         g.Clear(Drawing.Color.Transparent);
 
@@ -192,7 +196,7 @@ public partial class App : Application
             _ => Drawing.Color.FromArgb(255, 0x3B, 0x42, 0x52),
         };
         using var path = new Drawing.Drawing2D.GraphicsPath();
-        const float pad = 1f, w = 30f, r = 7f;
+        const float pad = 0f, w = 32f, r = 6f;
         path.AddArc(pad, pad, r * 2, r * 2, 180, 90);
         path.AddArc(pad + w - r * 2, pad, r * 2, r * 2, 270, 90);
         path.AddArc(pad + w - r * 2, pad + w - r * 2, r * 2, r * 2, 0, 90);
@@ -203,8 +207,12 @@ public partial class App : Application
         g.FillPath(brush, path);
 
         var label = mode switch { InputMode.VI => "V", InputMode.ZH => "中", _ => "E" };
-        using var font = new Drawing.Font("Segoe UI", mode == InputMode.ZH ? 20f : 23f, Drawing.FontStyle.Bold, Drawing.GraphicsUnit.Pixel);
-        using var sf = new Drawing.StringFormat { Alignment = Drawing.StringAlignment.Center, LineAlignment = Drawing.StringAlignment.Center };
+        using var font = new Drawing.Font("Segoe UI", mode == InputMode.ZH ? 21f : 25f, Drawing.FontStyle.Bold, Drawing.GraphicsUnit.Pixel);
+        using var sf = new Drawing.StringFormat(Drawing.StringFormat.GenericTypographic)
+        {
+            Alignment = Drawing.StringAlignment.Center,
+            LineAlignment = Drawing.StringAlignment.Center,
+        };
         g.DrawString(label, font, Drawing.Brushes.White, new Drawing.RectangleF(0, 0, 32, 32), sf);
 
         var hIcon = bmp.GetHicon();
@@ -305,7 +313,9 @@ public partial class App : Application
 
         menu.Items.Add(new Forms.ToolStripSeparator());
         _boldMenuFont ??= new Drawing.Font(menu.Font, Drawing.FontStyle.Bold);
-        menu.Items.Add(new Forms.ToolStripMenuItem($"{_ime.T("menu.settings")} ({_ime.Config.Hotkey})", null,
+        var settingsHotkey = _ime.Config.SettingsHotkey;
+        var settingsLabel = settingsHotkey == "Off" ? _ime.T("menu.settings") : $"{_ime.T("menu.settings")} ({settingsHotkey})";
+        menu.Items.Add(new Forms.ToolStripMenuItem(settingsLabel, null,
             (_, _) => ShowSettings()) { Font = _boldMenuFont });
         menu.Items.Add(_ime.T("menu.guide"), null, (_, _) => new GuideWindow(_ime!).Show());
         menu.Items.Add(_ime.T("wizard.title"), null, (_, _) => ShowWizard());
@@ -315,6 +325,13 @@ public partial class App : Application
             : (_ime.Config.Language == "en" ? "Hide floating bar" : "Ẩn thanh nổi");
         menu.Items.Add(barToggleLabel, null,
             (_, _) => ApplyTrayChange(() => _ime.Config.HideFloatingBar = !_ime.Config.HideFloatingBar));
+        menu.Items.Add(new Forms.ToolStripMenuItem(_ime.T("general.beep"), null,
+            (_, _) => ApplyTrayChange(() =>
+            {
+                _ime.Config.BeepOnModeSwitch = !_ime.Config.BeepOnModeSwitch;
+                ShowTrayToggleToast(_ime.T("general.beep"), _ime.Config.BeepOnModeSwitch);
+            }))
+        { Checked = _ime.Config.BeepOnModeSwitch });
         menu.Items.Add(new Forms.ToolStripSeparator());
         menu.Items.Add(_ime.T("menu.exit"), null, (_, _) => Shutdown());
 
@@ -344,12 +361,14 @@ public partial class App : Application
 
     private DispatcherTimer CreateNotifyTimer()
     {
-        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(180) };
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(80) };
         timer.Tick += (_, _) =>
         {
             timer.Stop();
-            if (_tray is not null && _ime is not null && _ime.Config.ShowModeNotification)
-                _tray.ShowBalloonTip(1000, "TriKey", $"{_ime.T("settings.mode")}: {_ime.Router.CurrentMode}", Forms.ToolTipIcon.Info);
+            if (_ime is null || !_ime.Config.ShowModeNotification) return;
+            var mode = _ime.Router.CurrentMode;
+            var (badge, color) = ModeOsdWindow.BadgeForMode(mode);
+            (_osd ??= new ModeOsdWindow()).ShowMessage(badge, color, $"{_ime.T("settings.mode")}: {mode}");
         };
         return timer;
     }
@@ -359,7 +378,10 @@ public partial class App : Application
         var state = _ime?.Config.Language == "en"
             ? (enabled ? "Enabled" : "Disabled")
             : (enabled ? "Đã bật" : "Đã tắt");
-        _tray?.ShowBalloonTip(1500, "TriKey", $"{feature}: {state}", Forms.ToolTipIcon.Info);
+        var color = enabled
+            ? System.Windows.Media.Color.FromRgb(0x22, 0x8B, 0xE6)
+            : System.Windows.Media.Color.FromRgb(0x64, 0x74, 0x8B);
+        (_osd ??= new ModeOsdWindow()).ShowMessage(enabled ? "✓" : "✕", color, $"{feature}: {state}");
     }
 
     private void OnConfigChanged()
@@ -420,6 +442,8 @@ public partial class App : Application
     protected override void OnExit(ExitEventArgs e)
     {
         _notifyTimer?.Stop();
+        _osd?.Close();
+        _osd = null;
         _ime?.Dispose();
         if (_tray is not null)
         {
