@@ -2,9 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [master, win7-net48]
+    branches: [master]
   pull_request:
-    branches: [master, win7-net48]
+    branches: [master]
 
 jobs:
   build-and-test:
@@ -27,6 +27,3 @@ jobs:
 
       - name: Run Tests (Release - net10.0)
         run: dotnet run --project tests/TriKey.Tests/TriKey.Tests.csproj -c Release --framework net10.0
-
-      - name: Run Tests (Release - net48)
-        run: dotnet run --project tests/TriKey.Tests/TriKey.Tests.csproj -c Release --framework net48

@@ -19,6 +19,10 @@ public partial class SettingsWindow : Window
     private bool _updateAppliedPendingRestart;
     private CancellationTokenSource? _rimeCts;
     private bool _rimeBusy;
+    private bool _expanded;
+    private bool _initializing = true;
+    private DispatcherTimer? _toastTimer;
+    private Action? _undoAction;
 
     public SettingsWindow(ImeController ime)
     {
@@ -48,6 +52,8 @@ public partial class SettingsWindow : Window
         Fill(HotkeyBox, ["Ctrl+Space", "Ctrl+Shift", "Alt+Z"], c.Hotkey);
         Fill(LanguageBox, ["vi", "en"], c.Language);
         Fill(QuickHotkeyBox, ["Ctrl+.", "Ctrl+Alt+E", "Alt+E", "Off"], c.QuickToolsHotkey);
+        Fill(SettingsHotkeyBox, ["Ctrl+Alt+S", "Ctrl+Shift+F5", "Alt+S", "Off"], c.SettingsHotkey);
+        Fill(ConvertHotkeyBox, ["Ctrl+Shift+F9", "Ctrl+Alt+C", "Off"], c.ConvertSelectionHotkey);
         Fill(RuleModeBox, Compat.GetEnumValues<InputMode>(), InputMode.EN);
         Fill(CharsetBox, Compat.GetEnumValues<ViCharset>(), c.Vi.Charset);
         Fill(MethodBox, Compat.GetEnumValues<ViInputMethod>(), c.Vi.InputMethod);
@@ -74,9 +80,19 @@ public partial class SettingsWindow : Window
         PunctuationCheck.IsChecked = c.Zh.ZhPunctuation;
         RefreshRules();
         RefreshMacros();
-        RefreshDictionary();
         FixBrowserSuggestCheck.IsChecked = c.Vi.FixBrowserSuggest;
-        RefreshRimeStatus();
+        RetypeCheck.IsChecked = c.Vi.RetypeAfterSwitch;
+        TeencodeCheck.IsChecked = c.Vi.Teencode;
+        LatexCheck.IsChecked = c.Vi.LatexSymbols;
+        AutoCapitalizeCheck.IsChecked = c.Vi.AutoCapitalize;
+        AutoSpaceCheck.IsChecked = c.Vi.AutoSpaceAfterPunctuation;
+        ShortTypingCheck.IsChecked = c.Vi.ShortTyping;
+        TypoCheck.IsChecked = c.Vi.TypoCorrection;
+        SpaceSlipCheck.IsChecked = c.Vi.SpaceSlipCorrection;
+        VimModeCheck.IsChecked = c.Vi.VimMode;
+        ApplyChineseTabVisibility(c.EnableChinese);
+        HookInstantSave();
+        _initializing = false;
     }
 
     private void RefreshRimeStatus()
@@ -166,6 +182,7 @@ public partial class SettingsWindow : Window
     private void Localize()
     {
         var t = _ime.T;
+        var en = _ime.Config.Language == "en";
         Title = $"TriKey - {t("menu.settings")}";
         VietnameseTab.Header = t("settings.tab.vi");
         MacroTab.Header = t("settings.tab.macro");
@@ -180,6 +197,42 @@ public partial class SettingsWindow : Window
         EditMacrosButton.Content = t("settings.tab.macro");
         ClipboardCheck.Content = t("vi.clipboard");
         FixBrowserSuggestCheck.Content = t("vi.fixbrowser");
+        RetypeCheck.Content = t("vi.retype");
+        RetypeCheck.ToolTip = en
+            ? "Automatically retype Vietnamese words if you forgot to switch from EN to VI."
+            : "Tự động chuyển lại chữ có dấu khi bạn lỡ gõ tiếng Việt ở chế độ EN rồi bấm chuyển sang VI.";
+        TeencodeCheck.Content = t("vi.teencode");
+        TeencodeCheck.ToolTip = en
+            ? "Keep Vietnamese diacritics on chat/teencode spellings (zậy, fải, đag...)."
+            : "Giữ dấu cho các từ kiểu chat/teencode (zậy, fải, đag, dzô...).";
+        LatexCheck.Content = t("vi.latex");
+        LatexCheck.ToolTip = en
+            ? "Type LaTeX commands like \\alpha, \\sum, \\leq followed by Space to insert Unicode math symbols."
+            : "Gõ lệnh LaTeX như \\alpha, \\sum, \\leq rồi Space để chèn ký hiệu toán học.";
+        AutoCapitalizeCheck.Content = t("vi.autocapitalize");
+        AutoCapitalizeCheck.ToolTip = en
+            ? "Automatically capitalize the first letter after '.', '!', '?' + Space or Enter."
+            : "Tự động viết hoa chữ cái đầu câu sau dấu '.', '!', '?' + Space hoặc Enter.";
+        AutoSpaceCheck.Content = t("vi.autospace");
+        AutoSpaceCheck.ToolTip = en
+            ? "Automatically insert a space after punctuation (.,!?;:) when typing the next word."
+            : "Tự động thêm dấu cách sau dấu câu (.,!?;:) khi bạn gõ tiếp từ sau (vd: chào.bạn → chào. bạn).";
+        ShortTypingCheck.Content = t("vi.shorttyping");
+        ShortTypingCheck.ToolTip = en
+            ? "Shorten onsets (z→đ, f→ph, j→gi, q→qu) and finals (g→ng, h→nh, k→ch) in Telex/VNI."
+            : "Gõ tắt phụ âm đầu (z→đ, f→ph, j→gi, q→qu) và cuối (g→ng, h→nh, k→ch) bằng Telex/VNI.";
+        TypoCheck.Content = t("vi.typocorrection");
+        TypoCheck.ToolTip = en
+            ? "Automatically fix adjacent swapped-key typos using the Vietnamese dictionary (e.g. phmis → phím)."
+            : "Tự sửa lỗi gõ đảo 2 phím cạnh nhau bằng từ điển tiếng Việt (vd: phmis → phím).";
+        SpaceSlipCheck.Content = t("vi.spaceslip");
+        SpaceSlipCheck.ToolTip = en
+            ? "Fix words when Space is pressed one key too early or late (e.g. truowc sddi → trước đi)."
+            : "Tự sửa khi lỡ bấm Space sớm/muộn 1 phím (vd: truowc sddi → trước đi).";
+        VimModeCheck.Content = t("vi.vimmode");
+        VimModeCheck.ToolTip = en
+            ? "Pause Vietnamese transforms after Esc or Ctrl+[ in terminal apps until Insert mode (i/a/o...)."
+            : "Tạm tắt bỏ dấu tiếng Việt sau khi bấm Esc hoặc Ctrl+[ trong Terminal cho tới khi vào lại Insert mode (i/a/o...).";
         DownloadRimeButton.Content = t("zh.dict.download");
         BrowseRimeButton.Content = t("zh.dict.browse");
         ReloadRimeButton.Content = t("zh.dict.reload");
@@ -189,7 +242,6 @@ public partial class SettingsWindow : Window
         HideBarCheck.Content = t("general.hidebar");
         EnableZhCheck.Content = t("general.enablezh");
         AutoUpdateCheck.Content = t("general.autoupdate");
-        var en = _ime.Config.Language == "en";
         StartupCheck.ToolTip = en ? "Automatically start TriKey when you sign in to Windows." : "Tự động mở TriKey khi bạn bật máy tính.";
         RunAsAdminCheck.ToolTip = en ? "Allows typing in Administrator apps (Task Manager, games, system tools)." : "Cho phép gõ tiếng Việt trong các phần mềm chạy quyền Admin (Task Manager, game...).";
         BypassUacCheck.ToolTip = en ? "Uses Windows Task Scheduler so you don't see the UAC prompt on every startup." : "Dùng Task Scheduler để không bị hỏi lại bảng xác nhận UAC mỗi lần mở máy.";
@@ -215,6 +267,11 @@ public partial class SettingsWindow : Window
         HotkeyLabel.Text = t("wizard.hotkey");
         LanguageLabel.Text = t("general.language");
         QuickHotkeyLabel.Text = t("settings.quickhotkey");
+        SettingsHotkeyLabel.Text = t("settings.settingshotkey");
+        ConvertHotkeyLabel.Text = t("settings.converthotkey");
+        SearchPlaceholder.Text = t("settings.search");
+        DiagButton.Content = t("settings.diag");
+        UndoButton.Content = t("tools.undo");
         StartupCheck.Content = t("general.startup");
         RunAsAdminCheck.Content = t("general.runasadmin");
         BypassUacCheck.Content = t("general.bypassuac");
@@ -239,26 +296,27 @@ public partial class SettingsWindow : Window
         DeleteWordButton.Content = t("zh.delete");
         AddRuleButton.Content = AddMacroButton.Content = AddWordButton.Content = t("common.add");
         RemoveRuleButton.Content = RemoveMacroButton.Content = t("common.remove");
+        ImportMacrosButton.Content = t("common.import");
+        ExportMacrosButton.Content = t("common.export");
         UpdateButton.Content = t("update.check");
         FeedbackButton.Content = t("menu.feedback");
         DonateButton.Content = t("menu.donate");
-        SaveButton.Content = t("common.save");
-        CancelButton.Content = t("common.cancel");
+        CloseButton.Content = t("settings.close");
     }
 
     private void ApplyExpanded()
     {
-        var expanded = _ime.Config.SettingsExpanded;
-        if (expanded) UpdateExpandedHeight();
-        Tabs.Visibility = expanded ? Visibility.Visible : Visibility.Collapsed;
-        ExpandButton.Content = _ime.T(expanded ? "settings.collapse" : "settings.expand");
-        if (expanded && IsLoaded)
+        if (_expanded) UpdateExpandedHeight();
+        SearchBar.Visibility = _expanded ? Visibility.Visible : Visibility.Collapsed;
+        Tabs.Visibility = _expanded ? Visibility.Visible : Visibility.Collapsed;
+        ExpandButton.Content = _ime.T(_expanded ? "settings.collapse" : "settings.expand");
+        if (_expanded && IsLoaded)
             Dispatcher.BeginInvoke(ClampToWorkArea, DispatcherPriority.Loaded);
     }
 
     private void UpdateExpandedHeight()
     {
-        if (!_ime.Config.SettingsExpanded) return;
+        if (!_expanded) return;
         Tabs.Height = Compat.Clamp(GetWorkArea().Height - 280, 240, 430);
     }
 
@@ -283,23 +341,44 @@ public partial class SettingsWindow : Window
         Top = Compat.Clamp(Top, area.Top, Math.Max(area.Top, area.Bottom - ActualHeight));
     }
 
-    // Persisted immediately, so the layout is remembered even after Cancel.
     private void OnToggleExpanded(object sender, RoutedEventArgs e)
     {
-        _ime.Config.SettingsExpanded = !_ime.Config.SettingsExpanded;
+        _expanded = !_expanded;
         ApplyExpanded();
-        _ime.SaveConfig();
     }
 
     public void OpenMacrosTab()
     {
-        if (!_ime.Config.SettingsExpanded)
+        if (!_expanded)
         {
-            _ime.Config.SettingsExpanded = true;
+            _expanded = true;
             ApplyExpanded();
-            _ime.SaveConfig();
         }
         Tabs.SelectedItem = MacroTab;
+    }
+
+    private void OnEnableChineseChanged(object sender, RoutedEventArgs e)
+    {
+        if (!IsLoaded) return;
+        ApplyChineseTabVisibility(EnableZhCheck.IsChecked == true);
+    }
+
+    private void ApplyChineseTabVisibility(bool enabled)
+    {
+        ChineseTab.Visibility = enabled ? Visibility.Visible : Visibility.Collapsed;
+        if (!enabled && Tabs.SelectedItem == ChineseTab)
+            Tabs.SelectedItem = SystemTab;
+
+        var selectedMode = ModeBox.SelectedItem is InputMode m ? m : _initialMode;
+        if (!enabled && selectedMode == InputMode.ZH) selectedMode = InputMode.EN;
+        var modes = Compat.GetEnumValues<InputMode>().Where(mode => enabled || mode != InputMode.ZH);
+        Fill(ModeBox, modes, selectedMode);
+
+        if (enabled)
+        {
+            RefreshDictionary();
+            RefreshRimeStatus();
+        }
     }
 
     private void OnEditMacros(object sender, RoutedEventArgs e) => Tabs.SelectedItem = MacroTab;
@@ -331,11 +410,16 @@ public partial class SettingsWindow : Window
         _rules[app] = (InputMode)RuleModeBox.SelectedItem;
         RuleAppBox.Clear();
         RefreshRules();
+        PersistRulesAndMacros(app);
     }
 
     private void OnRemoveRule(object sender, RoutedEventArgs e)
     {
-        if (RuleList.SelectedItem is Row row && _rules.Remove(row.Key)) RefreshRules();
+        if (RuleList.SelectedItem is Row row && _rules.Remove(row.Key))
+        {
+            RefreshRules();
+            PersistRulesAndMacros(row.Key);
+        }
     }
 
     private void OnAddMacro(object sender, RoutedEventArgs e)
@@ -346,11 +430,68 @@ public partial class SettingsWindow : Window
         MacroKeyBox.Clear();
         MacroValueBox.Clear();
         RefreshMacros();
+        PersistRulesAndMacros(key);
     }
 
     private void OnRemoveMacro(object sender, RoutedEventArgs e)
     {
-        if (MacroList.SelectedItem is Row row && _macros.Remove(row.Key)) RefreshMacros();
+        if (MacroList.SelectedItem is Row row && _macros.Remove(row.Key))
+        {
+            RefreshMacros();
+            PersistRulesAndMacros(row.Key);
+        }
+    }
+
+    private void OnImportMacros(object sender, RoutedEventArgs e)
+    {
+        using var dialog = new System.Windows.Forms.OpenFileDialog
+        {
+            Filter = "Macro files (*.txt)|*.txt|All files (*.*)|*.*",
+        };
+        if (dialog.ShowDialog() != System.Windows.Forms.DialogResult.OK || _closed) return;
+        try
+        {
+            var parsed = MacroFileHelper.Parse(File.ReadAllText(dialog.FileName, System.Text.Encoding.UTF8));
+            if (parsed.Count == 0) return;
+            foreach (var (k, v) in parsed) _macros[k] = v;
+            RefreshMacros();
+            PersistRulesAndMacros($"{parsed.Count} macros");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            MessageBox.Show(this, ex.Message, "TriKey");
+        }
+    }
+
+    private void OnExportMacros(object sender, RoutedEventArgs e)
+    {
+        using var dialog = new System.Windows.Forms.SaveFileDialog
+        {
+            Filter = "Macro files (*.txt)|*.txt|All files (*.*)|*.*",
+            FileName = "trikey-macros.txt",
+        };
+        if (dialog.ShowDialog() != System.Windows.Forms.DialogResult.OK || _closed) return;
+        try
+        {
+            File.WriteAllText(dialog.FileName, MacroFileHelper.Format(_macros), System.Text.Encoding.UTF8);
+            ShowSavedToast("Macros", null);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            MessageBox.Show(this, ex.Message, "TriKey");
+        }
+    }
+
+    private void PersistRulesAndMacros(string label)
+    {
+        var c = _ime.Config;
+        c.AppRules.Clear();
+        foreach (var (app, ruleMode) in _rules) c.AppRules[app] = ruleMode;
+        c.Macros.Clear();
+        foreach (var (k, v) in _macros) c.Macros[k] = v;
+        _ime.ResetEngines();
+        _ime.SaveConfig();
+        ShowSavedToast(label, null);
     }
 
     // Dictionary changes are persisted immediately by the engine.
@@ -378,86 +519,208 @@ public partial class SettingsWindow : Window
         RefreshDictionary();
     }
 
-    private void OnSave(object sender, RoutedEventArgs e)
+    private void HookInstantSave()
     {
-        var c = _ime.Config;
-        c.Hotkey = (string)HotkeyBox.SelectedItem;
-        c.Language = (string)LanguageBox.SelectedItem;
-        c.QuickToolsHotkey = (string)QuickHotkeyBox.SelectedItem;
-        c.DarkMode = DarkCheck.IsChecked == true;
-        c.AppAwareMode = AppAwareCheck.IsChecked == true;
-        // Mutate in place: the engines hold references to these collections.
-        c.AppRules.Clear();
-        foreach (var (app, ruleMode) in _rules) c.AppRules[app] = ruleMode;
-        c.Macros.Clear();
-        foreach (var (key, value) in _macros) c.Macros[key] = value;
-        c.Vi.Charset = (ViCharset)CharsetBox.SelectedItem;
-        c.Vi.InputMethod = (ViInputMethod)MethodBox.SelectedItem;
-        c.Vi.FreeMarking = FreeMarkingCheck.IsChecked == true;
-        c.Vi.ModernTone = ModernToneCheck.IsChecked == true;
-        c.Vi.SpellCheck = SpellCheck.IsChecked == true;
-        c.Vi.AutoRestore = AutoRestoreCheck.IsChecked == true;
-        c.Vi.AllowFJWZ = FjwzCheck.IsChecked == true;
-        c.Vi.QuickTelex = QuickTelexCheck.IsChecked == true;
-        c.Vi.MacroEnabled = MacroCheck.IsChecked == true;
-        c.Vi.MacroInEnglishMode = MacroEnglishCheck.IsChecked == true;
-        c.Zh.PageSize = (int)PageSizeBox.SelectedItem;
-        c.Zh.Traditional = TraditionalCheck.IsChecked == true;
-        c.Zh.ZhPunctuation = PunctuationCheck.IsChecked == true;
-        var startWithWindows = StartupCheck.IsChecked == true;
-        var runAsAdmin = startWithWindows && RunAsAdminCheck.IsChecked == true;
-        var bypassUac = runAsAdmin && BypassUacCheck.IsChecked == true;
-        var needsElevationRestart = runAsAdmin && !StartupService.IsAdministrator();
-
-        if (needsElevationRestart)
+        void BindCheck(CheckBox box, Func<string> label, Action apply)
         {
-            if (!bypassUac)
+            RoutedEventHandler handler = (_, _) =>
             {
-                try { _ime.SetStartWithWindows(startWithWindows, runAsAdmin, false); }
-                catch (Exception ex) when (ex is UnauthorizedAccessException or System.Security.SecurityException or IOException
-                    or InvalidOperationException or AggregateException or System.Runtime.InteropServices.COMException)
+                if (_initializing || _closed) return;
+                var prev = !(box.IsChecked == true);
+                apply();
+                _ime.UnloadChineseIfDisabled();
+                _ime.ResetEngines();
+                _ime.SaveConfig();
+                ShowSavedToast(label(), () =>
                 {
-                    MessageBox.Show(this, ex.Message, "TriKey");
-                }
-            }
-            else
-            {
-                c.StartWithWindows = startWithWindows;
-                c.RunAsAdmin = runAsAdmin;
-                c.BypassUacOnStartup = bypassUac;
-            }
+                    box.IsChecked = prev;
+                    apply();
+                    _ime.UnloadChineseIfDisabled();
+                    _ime.ResetEngines();
+                    _ime.SaveConfig();
+                });
+            };
+            box.Checked += handler;
+            box.Unchecked += handler;
         }
-        else
+
+        void BindCombo<T>(ComboBox box, Func<string> label, Func<T> getPrev, Action<T> apply)
         {
-            try
+            var last = getPrev();
+            box.SelectionChanged += (_, _) =>
             {
-                _ime.SetStartWithWindows(startWithWindows, runAsAdmin, bypassUac);
-            }
-            catch (Exception ex) when (ex is UnauthorizedAccessException or System.Security.SecurityException or IOException
-                or InvalidOperationException or AggregateException or System.Runtime.InteropServices.COMException)
-            {
-                MessageBox.Show(this, ex.Message, "TriKey");
-            }
+                if (_initializing || _closed || box.SelectedItem is not T next) return;
+                var prev = last;
+                last = next;
+                apply(next);
+                _ime.ResetEngines();
+                _ime.SaveConfig();
+                ShowSavedToast(label(), () =>
+                {
+                    last = prev;
+                    box.SelectedItem = prev;
+                    apply(prev);
+                    _ime.ResetEngines();
+                    _ime.SaveConfig();
+                });
+            };
         }
-        c.Vi.UseClipboardForUnicode = ClipboardCheck.IsChecked == true;
-        c.Vi.FixBrowserSuggest = FixBrowserSuggestCheck.IsChecked == true;
-        c.BeepOnModeSwitch = BeepCheck.IsChecked == true;
-        c.ShowModeNotification = NotifyCheck.IsChecked == true;
-        c.ShowSettingsOnStartup = ShowOnStartupCheck.IsChecked == true;
-        c.HideFloatingBar = HideBarCheck.IsChecked == true;
-        c.EnableChinese = EnableZhCheck.IsChecked == true;
-        c.AutoUpdate = AutoUpdateCheck.IsChecked == true;
-        _ime.ResetEngines();
-        _ime.SaveConfig();
-        // Only when the user picked a different mode; app rules may have switched it meanwhile.
-        var mode = (InputMode)ModeBox.SelectedItem;
-        if (mode != _initialMode) _ime.Router.SetMode(mode);
-        Close();
-        if (needsElevationRestart)
+
+        var c = _ime.Config;
+        BindCombo(ModeBox, () => ModeLabel.Text, () => _initialMode, m =>
         {
-            ((App)Application.Current).RestartAsAdmin();
+            if (m != _ime.Router.CurrentMode) _ime.Router.SetMode(m);
+        });
+        BindCombo(CharsetBox, () => CharsetLabel.Text, () => c.Vi.Charset, v => c.Vi.Charset = v);
+        BindCombo(MethodBox, () => MethodLabel.Text, () => c.Vi.InputMethod, v => c.Vi.InputMethod = v);
+        BindCombo(HotkeyBox, () => HotkeyLabel.Text, () => c.Hotkey, v => c.Hotkey = v);
+        BindCombo(LanguageBox, () => LanguageLabel.Text, () => c.Language, v =>
+        {
+            c.Language = v;
+            Localize();
+        });
+        BindCombo(QuickHotkeyBox, () => QuickHotkeyLabel.Text, () => c.QuickToolsHotkey, v => c.QuickToolsHotkey = v);
+        BindCombo(SettingsHotkeyBox, () => SettingsHotkeyLabel.Text, () => c.SettingsHotkey, v => c.SettingsHotkey = v);
+        BindCombo(ConvertHotkeyBox, () => ConvertHotkeyLabel.Text, () => c.ConvertSelectionHotkey, v => c.ConvertSelectionHotkey = v);
+        BindCombo(PageSizeBox, () => PageSizeLabel.Text, () => c.Zh.PageSize, v => c.Zh.PageSize = v);
+
+        BindCheck(ShowOnStartupCheck, () => (string)ShowOnStartupCheck.Content, () => c.ShowSettingsOnStartup = ShowOnStartupCheck.IsChecked == true);
+        BindCheck(HideBarCheck, () => (string)HideBarCheck.Content, () => c.HideFloatingBar = HideBarCheck.IsChecked == true);
+        BindCheck(EnableZhCheck, () => (string)EnableZhCheck.Content, () => c.EnableChinese = EnableZhCheck.IsChecked == true);
+        BindCheck(AutoUpdateCheck, () => (string)AutoUpdateCheck.Content, () => c.AutoUpdate = AutoUpdateCheck.IsChecked == true);
+        BindCheck(BeepCheck, () => (string)BeepCheck.Content, () => c.BeepOnModeSwitch = BeepCheck.IsChecked == true);
+        BindCheck(NotifyCheck, () => (string)NotifyCheck.Content, () => c.ShowModeNotification = NotifyCheck.IsChecked == true);
+        BindCheck(DarkCheck, () => (string)DarkCheck.Content, () => c.DarkMode = DarkCheck.IsChecked == true);
+        BindCheck(AppAwareCheck, () => (string)AppAwareCheck.Content, () => c.AppAwareMode = AppAwareCheck.IsChecked == true);
+        BindCheck(FreeMarkingCheck, () => (string)FreeMarkingCheck.Content, () => c.Vi.FreeMarking = FreeMarkingCheck.IsChecked == true);
+        BindCheck(ModernToneCheck, () => (string)ModernToneCheck.Content, () => c.Vi.ModernTone = ModernToneCheck.IsChecked == true);
+        BindCheck(SpellCheck, () => (string)SpellCheck.Content, () => c.Vi.SpellCheck = SpellCheck.IsChecked == true);
+        BindCheck(AutoRestoreCheck, () => (string)AutoRestoreCheck.Content, () => c.Vi.AutoRestore = AutoRestoreCheck.IsChecked == true);
+        BindCheck(FjwzCheck, () => (string)FjwzCheck.Content, () => c.Vi.AllowFJWZ = FjwzCheck.IsChecked == true);
+        BindCheck(QuickTelexCheck, () => (string)QuickTelexCheck.Content, () => c.Vi.QuickTelex = QuickTelexCheck.IsChecked == true);
+        BindCheck(ClipboardCheck, () => (string)ClipboardCheck.Content, () => c.Vi.UseClipboardForUnicode = ClipboardCheck.IsChecked == true);
+        BindCheck(FixBrowserSuggestCheck, () => (string)FixBrowserSuggestCheck.Content, () => c.Vi.FixBrowserSuggest = FixBrowserSuggestCheck.IsChecked == true);
+        BindCheck(RetypeCheck, () => (string)RetypeCheck.Content, () => c.Vi.RetypeAfterSwitch = RetypeCheck.IsChecked == true);
+        BindCheck(TeencodeCheck, () => (string)TeencodeCheck.Content, () => c.Vi.Teencode = TeencodeCheck.IsChecked == true);
+        BindCheck(LatexCheck, () => (string)LatexCheck.Content, () => c.Vi.LatexSymbols = LatexCheck.IsChecked == true);
+        BindCheck(AutoCapitalizeCheck, () => (string)AutoCapitalizeCheck.Content, () => c.Vi.AutoCapitalize = AutoCapitalizeCheck.IsChecked == true);
+        BindCheck(AutoSpaceCheck, () => (string)AutoSpaceCheck.Content, () => c.Vi.AutoSpaceAfterPunctuation = AutoSpaceCheck.IsChecked == true);
+        BindCheck(ShortTypingCheck, () => (string)ShortTypingCheck.Content, () => c.Vi.ShortTyping = ShortTypingCheck.IsChecked == true);
+        BindCheck(TypoCheck, () => (string)TypoCheck.Content, () => c.Vi.TypoCorrection = TypoCheck.IsChecked == true);
+        BindCheck(SpaceSlipCheck, () => (string)SpaceSlipCheck.Content, () => c.Vi.SpaceSlipCorrection = SpaceSlipCheck.IsChecked == true);
+        BindCheck(VimModeCheck, () => (string)VimModeCheck.Content, () => c.Vi.VimMode = VimModeCheck.IsChecked == true);
+        BindCheck(MacroCheck, () => (string)MacroCheck.Content, () => c.Vi.MacroEnabled = MacroCheck.IsChecked == true);
+        BindCheck(MacroEnglishCheck, () => (string)MacroEnglishCheck.Content, () => c.Vi.MacroInEnglishMode = MacroEnglishCheck.IsChecked == true);
+        BindCheck(TraditionalCheck, () => (string)TraditionalCheck.Content, () => c.Zh.Traditional = TraditionalCheck.IsChecked == true);
+        BindCheck(PunctuationCheck, () => (string)PunctuationCheck.Content, () => c.Zh.ZhPunctuation = PunctuationCheck.IsChecked == true);
+    }
+
+    private void ShowSavedToast(string label, Action? undoAction)
+    {
+        _undoAction = undoAction;
+        UndoButton.Visibility = undoAction is not null ? Visibility.Visible : Visibility.Collapsed;
+        ToastText.Text = string.Format(_ime.T("settings.saved"), label.TrimEnd(':'));
+        ToastBorder.Visibility = Visibility.Visible;
+        _toastTimer ??= CreateToastTimer();
+        _toastTimer.Stop();
+        _toastTimer.Start();
+    }
+
+    private DispatcherTimer CreateToastTimer()
+    {
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
+        timer.Tick += (_, _) =>
+        {
+            timer.Stop();
+            ToastBorder.Visibility = Visibility.Collapsed;
+            _undoAction = null;
+        };
+        return timer;
+    }
+
+    private void OnUndoToast(object sender, RoutedEventArgs e)
+    {
+        var undo = _undoAction;
+        _undoAction = null;
+        _toastTimer?.Stop();
+        ToastBorder.Visibility = Visibility.Collapsed;
+        if (undo is null || _closed) return;
+        _initializing = true;
+        try { undo(); }
+        finally { _initializing = false; }
+    }
+
+    private void OnSearchTextChanged(object sender, TextChangedEventArgs e)
+    {
+        var query = SearchBox.Text.Trim();
+        SearchPlaceholder.Visibility = string.IsNullOrEmpty(SearchBox.Text) ? Visibility.Visible : Visibility.Collapsed;
+        if (query.Length < 2) return;
+
+        foreach (TabItem tab in Tabs.Items)
+        {
+            if (tab.Visibility != Visibility.Visible || tab.Content is not DependencyObject root) continue;
+            var match = FindMatchingControl(root, query);
+            if (match is null) continue;
+            Tabs.SelectedItem = tab;
+            Dispatcher.BeginInvoke(() =>
+            {
+                if (match is FrameworkElement fe) fe.BringIntoView();
+                match.Focus();
+            }, DispatcherPriority.Background);
+            return;
         }
     }
+
+    private static Control? FindMatchingControl(DependencyObject parent, string query)
+    {
+        var count = System.Windows.Media.VisualTreeHelper.GetChildrenCount(parent);
+        for (var i = 0; i < count; i++)
+        {
+            var child = System.Windows.Media.VisualTreeHelper.GetChild(parent, i);
+            if (child is CheckBox cb && cb.Content is string text
+                && text.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0)
+                return cb;
+            if (child is TextBlock tb && !string.IsNullOrEmpty(tb.Text)
+                && tb.Text.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0
+                && i + 1 < count && System.Windows.Media.VisualTreeHelper.GetChild(parent, i + 1) is Control nextControl)
+                return nextControl;
+            var nested = FindMatchingControl(child, query);
+            if (nested is not null) return nested;
+        }
+        return null;
+    }
+
+    private void OnDiagnostics(object sender, RoutedEventArgs e)
+    {
+        var en = _ime.Config.Language == "en";
+        var isAdmin = StartupService.IsAdministrator();
+        var hotkeys = new[] { _ime.Config.Hotkey, _ime.Config.QuickToolsHotkey, _ime.Config.SettingsHotkey, _ime.Config.ConvertSelectionHotkey }
+            .Where(h => !string.Equals(h, "Off", StringComparison.OrdinalIgnoreCase)).ToList();
+        var hasDupHotkey = hotkeys.Distinct(StringComparer.OrdinalIgnoreCase).Count() != hotkeys.Count;
+        var dictEntries = _ime.Config.EnableChinese ? _ime.Chinese.DictionaryCount : 0;
+
+        var lines = en
+            ? new[]
+            {
+                $"• Privilege (UIPI): {(isAdmin ? "Administrator (can type in elevated apps)" : "Standard user (won't type into Task Manager/Admin apps)")}",
+                $"• Mode: {_ime.Router.CurrentMode} | Method: {_ime.Config.Vi.InputMethod} | Charset: {_ime.Config.Vi.Charset}",
+                $"• Hotkey conflict: {(hasDupHotkey ? "WARNING — duplicate hotkeys detected" : "None")}",
+                $"• Chinese (rime-ice): {(_ime.Config.EnableChinese ? $"{dictEntries:N0} entries loaded" : "Disabled")}",
+                $"• App rules: {_ime.Config.AppRules.Count} | Macros: {_ime.Config.Macros.Count}",
+            }
+            : new[]
+            {
+                $"• Quyền (UIPI): {(isAdmin ? "Administrator (gõ được vào mọi app Admin)" : "Người dùng thường (không gõ được vào Task Manager/app Admin)")}",
+                $"• Chế độ: {_ime.Router.CurrentMode} | Kiểu gõ: {_ime.Config.Vi.InputMethod} | Bảng mã: {_ime.Config.Vi.Charset}",
+                $"• Xung đột phím tắt: {(hasDupHotkey ? "CẢNH BÁO — có phím tắt bị trùng nhau" : "Không có")}",
+                $"• Từ điển Trung (rime-ice): {(_ime.Config.EnableChinese ? $"Đã nạp {dictEntries:N0} mục từ" : "Đang tắt")}",
+                $"• Quy tắc theo app: {_ime.Config.AppRules.Count} | Gõ tắt: {_ime.Config.Macros.Count}",
+            };
+
+        MessageBox.Show(this, string.Join("\n", lines), $"TriKey — {_ime.T("settings.diag")}");
+    }
+
+    private void OnClose(object sender, RoutedEventArgs e) => Close();
 
     private void OnDonate(object sender, RoutedEventArgs e)
     {
@@ -492,7 +755,38 @@ public partial class SettingsWindow : Window
 
     public void CheckUpdatesFromTray() => OnCheckUpdates(UpdateButton, new RoutedEventArgs());
 
-    private void OnStartupOptionChanged(object sender, RoutedEventArgs e) => UpdateStartupOptionStates();
+    private void OnStartupOptionChanged(object sender, RoutedEventArgs e)
+    {
+        UpdateStartupOptionStates();
+        if (_initializing || _closed) return;
+
+        var startWithWindows = StartupCheck.IsChecked == true;
+        var runAsAdmin = startWithWindows && RunAsAdminCheck.IsChecked == true;
+        var bypassUac = runAsAdmin && BypassUacCheck.IsChecked == true;
+        var needsElevationRestart = runAsAdmin && !StartupService.IsAdministrator();
+
+        try
+        {
+            if (needsElevationRestart && bypassUac)
+            {
+                _ime.Config.StartWithWindows = startWithWindows;
+                _ime.Config.RunAsAdmin = runAsAdmin;
+                _ime.Config.BypassUacOnStartup = bypassUac;
+            }
+            else
+            {
+                _ime.SetStartWithWindows(startWithWindows, runAsAdmin, bypassUac);
+            }
+            _ime.SaveConfig();
+            ShowSavedToast(_ime.T("general.startup"), null);
+            if (needsElevationRestart) ((App)Application.Current).RestartAsAdmin();
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or System.Security.SecurityException or IOException
+            or InvalidOperationException or AggregateException or System.Runtime.InteropServices.COMException)
+        {
+            MessageBox.Show(this, ex.Message, "TriKey");
+        }
+    }
 
     private void UpdateStartupOptionStates()
     {
@@ -500,8 +794,6 @@ public partial class SettingsWindow : Window
         RunAsAdminCheck.IsEnabled = startupEnabled;
         BypassUacCheck.IsEnabled = startupEnabled && RunAsAdminCheck.IsChecked == true;
     }
-
-    private void OnCancel(object sender, RoutedEventArgs e) => Close();
 
     private void OnImeModeChanged()
     {
@@ -513,9 +805,11 @@ public partial class SettingsWindow : Window
     private void OnWindowClosed(object? sender, EventArgs e)
     {
         _closed = true;
+        _toastTimer?.Stop();
         _ime.ModeChanged -= OnImeModeChanged;
         _updateCts?.Cancel();   // disposed by OnCheckUpdates
         _rimeCts?.Cancel();     // disposed by OnDownloadRime
+        Dispatcher.BeginInvoke(ImeController.TrimMemory, DispatcherPriority.ApplicationIdle);
     }
 
     private async void OnCheckUpdates(object sender, RoutedEventArgs e)

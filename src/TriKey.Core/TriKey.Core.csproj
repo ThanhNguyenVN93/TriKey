@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <TargetFrameworks>net10.0;net48</TargetFrameworks>
+    <TargetFramework>net10.0</TargetFramework>
     <LangVersion>latest</LangVersion>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
@@ -14,15 +14,10 @@
     <Description>Core IME engines (Vietnamese OpenKey-compatible, Chinese Rime/rime-ice, Mode Router, Config, Updater) for TriKey.</Description>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
   </PropertyGroup>
-  <ItemGroup Condition="'$(TargetFramework)' == 'net48'">
-    <Using Include="System.Net.Http" />
-    <Reference Include="System.IO.Compression" />
-    <Reference Include="System.IO.Compression.FileSystem" />
-    <Reference Include="System.Net.Http" />
-    <PackageReference Include="System.Text.Json" Version="8.0.5" />
-  </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Include="Data\rime_ice_builtin.tsv" />
     <EmbeddedResource Include="Data\opencc_s2t.tsv" />
+    <EmbeddedResource Include="Data\english_words.txt" />
+    <EmbeddedResource Include="Data\vietnamese_cm.dict" />
   </ItemGroup>
 </Project>
