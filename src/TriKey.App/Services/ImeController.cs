@@ -41,10 +41,21 @@ public sealed class ImeController : IDisposable
     private string _preedit = "";
     private IntPtr _suggestWindow;
     private bool _suggestWindowMatches;
+    private IntPtr _macroWindow;
+    private bool _macroSuppressed;
+    private IntPtr _terminalWindow;
+    private bool _isTerminalWindow;
+    private readonly VimModeTracker _vimTracker = new();
+    private bool _ctrlTapArmed;
     private IntPtr _uiaWindow;
     private Point? _uiaCaret;
     private int _uiaInFlight;
     private long _uiaSeq;
+    private readonly RetypeBuffer _retypeBuffer = new();
+    private (int BackspaceCount, string Replacement)? _pendingRetype;
+    private volatile bool _isPasswordField;
+    private IntPtr _passwordWindow;
+    private int _passwordInFlight;
 
     public ImeController()
     {
@@ -108,6 +119,7 @@ public sealed class ImeController : IDisposable
     public event Action<EngineResult?>? CandidatesChanged;
     public event Action? CaretUpdated;
     public event Action? QuickToolsRequested;
+    public event Action? SettingsRequested;
 
     public bool SuspendComposition { get; set; }
 
@@ -229,8 +241,14 @@ public sealed class ImeController : IDisposable
     {
         if (_disposed) return;
         _suggestWindow = IntPtr.Zero;
+        _macroWindow = IntPtr.Zero;
+        _terminalWindow = IntPtr.Zero;
+        _vimTracker.Reset();
+        _ctrlTapArmed = false;
         _uiaWindow = IntPtr.Zero;
         _uiaCaret = null;
+        _retypeBuffer.Clear();
+        _pendingRetype = null;
         Interlocked.Increment(ref _uiaSeq);
         Vietnamese.Reset();
         Chinese.Reset();
@@ -295,6 +313,28 @@ public sealed class ImeController : IDisposable
             else AddKey(inputs, 0, c, KEYEVENTF_UNICODE);
         }
         Send(inputs);
+    }
+
+    private bool ForegroundIsTerminalProcess()
+    {
+        var window = GetForegroundWindow();
+        if (window == IntPtr.Zero) return false;
+        if (window == _terminalWindow) return _isTerminalWindow;
+        GetWindowThreadProcessId(window, out var pid);
+        _terminalWindow = window;
+        _isTerminalWindow = ModeRouter.IsTerminalProcess(ProcessName(pid));
+        return _isTerminalWindow;
+    }
+
+    private bool ForegroundIsTerminalOrCodeEditor()
+    {
+        var window = GetForegroundWindow();
+        if (window == IntPtr.Zero) return false;
+        if (window == _macroWindow) return _macroSuppressed;
+        GetWindowThreadProcessId(window, out var pid);
+        _macroWindow = window;
+        _macroSuppressed = ModeRouter.IsTerminalOrCodeEditorProcess(ProcessName(pid));
+        return _macroSuppressed;
     }
 
     private bool ForegroundIsBrowserOrExcel()
@@ -605,9 +645,39 @@ public sealed class ImeController : IDisposable
         if (_chordArmed && (IsCtrlKey(data.vkCode) || IsShiftKey(data.vkCode)))
         {
             _chordArmed = false;
-            Router.Cycle();
+            _ctrlTapArmed = false;
+            CycleModeByHotkey();
         }
+        else if (_ctrlTapArmed && IsCtrlKey(data.vkCode) && !Down(VkShift) && !Down(VkMenu) && !Down(VkLWin) && !Down(VkRWin))
+        {
+            _ctrlTapArmed = false;
+            if (Router.CurrentMode == InputMode.VI && !_isPasswordField && !SuspendComposition)
+                Apply(Vietnamese.ToggleRawOrLock());
+        }
+        FlushPendingRetypeIfReady();
         return _swallowed.Remove(data.vkCode);
+    }
+
+    private void CycleModeByHotkey()
+    {
+        var wasEn = Router.CurrentMode == InputMode.EN;
+        var retype = wasEn && Config.Vi.RetypeAfterSwitch && !_isPasswordField
+            ? _retypeBuffer.Replay(Config.Vi, Config.Macros)
+            : null;
+        Router.Cycle();
+        if (retype is not null && Router.CurrentMode == InputMode.VI)
+        {
+            _pendingRetype = retype;
+            FlushPendingRetypeIfReady();
+        }
+    }
+
+    private void FlushPendingRetypeIfReady()
+    {
+        if (_pendingRetype is not { } r) return;
+        if (Down(VkControl) || Down(VkMenu) || Down(VkShift) || Down(VkLWin) || Down(VkRWin)) return;
+        _pendingRetype = null;
+        SendText(r.Replacement, r.BackspaceCount);
     }
 
     private bool OnKeyDown(KBDLLHOOKSTRUCT data)
@@ -628,7 +698,7 @@ public sealed class ImeController : IDisposable
             if (_hotkeyHeldVk != vk)
             {
                 _hotkeyHeldVk = vk;
-                Router.Cycle();   // ignore auto-repeat
+                CycleModeByHotkey();   // ignore auto-repeat
             }
             return true;
         }
@@ -658,7 +728,49 @@ public sealed class ImeController : IDisposable
             return true;
         }
 
+        if (!win && Config.SettingsHotkey switch
+            {
+                "Ctrl+Alt+S" => vk == 0x53 && ctrl && alt && !shift && !Down(0xA5),
+                "Ctrl+Shift+F5" => vk == 0x74 && ctrl && shift && !alt,
+                "Alt+S" => vk == 0x53 && alt && !ctrl && !shift,
+                _ => false,
+            })
+        {
+            if (_hotkeyHeldVk != vk)
+            {
+                _hotkeyHeldVk = vk;
+                _dispatcher.BeginInvoke(() =>
+                {
+                    if (_disposed) return;
+                    ResetEngines();
+                    SettingsRequested?.Invoke();
+                });
+            }
+            return true;
+        }
+
+        if (IsCtrlKey(vk) && !shift && !alt && !win && !_chordArmed)
+            _ctrlTapArmed = true;
+        else if (!IsCtrlKey(vk))
+            _ctrlTapArmed = false;
+
+        if (!win && Config.ConvertSelectionHotkey switch
+            {
+                "Ctrl+Shift+F9" => vk == 0x78 && ctrl && shift && !alt,
+                "Ctrl+Alt+C" => vk == 0x43 && ctrl && alt && !shift && !Down(0xA5),
+                _ => false,
+            })
+        {
+            if (_hotkeyHeldVk != vk)
+            {
+                _hotkeyHeldVk = vk;
+                _dispatcher.BeginInvoke(() => _ = ConvertSelectionAsync());
+            }
+            return true;
+        }
+
         if (IsModifier(vk) || SuspendComposition) return false;
+        _pendingRetype = null;
 
         var window = GetForegroundWindow();
         var clicked = (GetAsyncKeyState(0x01) & 1) != 0;
@@ -668,13 +780,27 @@ public sealed class ImeController : IDisposable
             _swallowed.Clear();
             _hotkeyHeldVk = 0;
             _chordArmed = false;
+            _isPasswordField = false;
             ResetEngines();
+            RequestPasswordFieldCheck(window);
         }
-        else if (clicked) Vietnamese.Reset();   // the caret may have moved
+        else if (clicked)
+        {
+            Vietnamese.Reset();   // the caret may have moved
+            _retypeBuffer.Clear();
+            RequestPasswordFieldCheck(window);
+        }
 
         if (win)
         {
             ResetEngines();
+            return false;
+        }
+
+        if (_isPasswordField)
+        {
+            _retypeBuffer.Clear();
+            Vietnamese.Reset();
             return false;
         }
 
@@ -685,14 +811,95 @@ public sealed class ImeController : IDisposable
         }
 
         var key = new KeyEvent((int)vk, ToChar(data, window, shift, ctrl, alt), shift, ctrl, alt);
+        if (Config.Vi.VimMode && ForegroundIsTerminalProcess())
+        {
+            _vimTracker.OnKey((int)vk, key.Char, ctrl);
+            if (_vimTracker.IsNormalOrCommandMode)
+            {
+                Vietnamese.Reset();
+                return false;
+            }
+        }
+        else if (_vimTracker.IsNormalOrCommandMode)
+        {
+            _vimTracker.Reset();
+        }
+
+        if (Router.CurrentMode == InputMode.EN)
+        {
+            if (ctrl || alt || vk is 0x0D or 0x09) _retypeBuffer.Clear();
+            else if (vk == 0x08) _retypeBuffer.NoteBackspace();
+            else if (key.Char is >= ' ' and <= '~') _retypeBuffer.NoteChar(key.Char);
+            else if (key.Char == '\0') _retypeBuffer.Clear();
+        }
+        var allowMacro = !ForegroundIsTerminalOrCodeEditor();
         var result = Router.CurrentMode switch
         {
-            InputMode.VI => Vietnamese.ProcessKey(key),
+            InputMode.VI => Vietnamese.ProcessKey(key, allowMacro),
             InputMode.ZH => Chinese.ProcessKey(key),
-            _ => Vietnamese.ProcessMacroOnly(key),
+            _ => allowMacro ? Vietnamese.ProcessMacroOnly(key) : EngineResult.PassThrough,
         };
         Apply(result);
         return result.Handled;
+    }
+
+    private async Task ConvertSelectionAsync()
+    {
+        try
+        {
+            if (_disposed || _isPasswordField) return;
+            await Task.Delay(60);
+            if (_disposed) return;
+
+            // Release any lingering Shift/Ctrl/Alt before sending Ctrl+C.
+            var release = new List<INPUT>(6);
+            foreach (var vk in HeldShiftKeys()) release.Add(Key(vk, 0, KEYEVENTF_KEYUP));
+            if (Down(VkControl)) release.Add(Key(VkControl, 0, KEYEVENTF_KEYUP));
+            if (release.Count > 0) Send(release);
+
+            var copy = new List<INPUT>(4)
+            {
+                Key(VkControl, 0, 0),
+                Key(0x43, 0, 0),
+                Key(0x43, 0, KEYEVENTF_KEYUP),
+                Key(VkControl, 0, KEYEVENTF_KEYUP),
+            };
+            Send(copy);
+            await Task.Delay(50);
+            if (_disposed) return;
+
+            var selected = ReadClipboardText();
+            if (string.IsNullOrEmpty(selected)) return;
+            var converted = TextConverter.ConvertLegacyToUnicode(selected);
+            if (converted == selected) return;
+
+            if (TrySetClipboardText(converted))
+            {
+                var paste = new List<INPUT>(4)
+                {
+                    Key(VkControl, 0, 0),
+                    Key(0x56, 0, 0),
+                    Key(0x56, 0, KEYEVENTF_KEYUP),
+                    Key(VkControl, 0, KEYEVENTF_KEYUP),
+                };
+                Send(paste);
+                ResetEngines();
+            }
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine(ex);
+        }
+    }
+
+    private string? ReadClipboardText()
+    {
+        if (_disposed || !_dispatcher.CheckAccess()) return null;
+        _clipboardWindow ??= new HwndSource(new HwndSourceParameters("TriKeyClipboard") { ParentWindow = HWND_MESSAGE });
+        var hwnd = _clipboardWindow.Handle;
+        if (hwnd == IntPtr.Zero || !OpenClipboard(hwnd)) return null;
+        try { return ReadClipboardTextUnlocked(); }
+        finally { CloseClipboard(); }
     }
 
     private void Apply(EngineResult result)
@@ -823,6 +1030,32 @@ public sealed class ImeController : IDisposable
             && (cursor.X < r.Left || cursor.X > r.Right || cursor.Y < r.Top || cursor.Y > r.Bottom))
             return new Point(r.Left + 40, r.Bottom - 120);
         return new Point(cursor.X, cursor.Y + 20);
+    }
+
+    private void RequestPasswordFieldCheck(IntPtr window)
+    {
+        if (_disposed || window == IntPtr.Zero || Interlocked.CompareExchange(ref _passwordInFlight, 1, 0) != 0) return;
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                var isPwd = false;
+                try
+                {
+                    var el = AutomationElement.FocusedElement;
+                    if (el is not null && el.Current.ProcessId != Compat.ProcessId)
+                        isPwd = el.Current.IsPassword;
+                }
+                catch { }
+                if (_disposed) return;
+                _passwordWindow = window;
+                if (_typingWindow == window) _isPasswordField = isPwd;
+            }
+            finally
+            {
+                Volatile.Write(ref _passwordInFlight, 0);
+            }
+        });
     }
 
     private void RequestAutomationCaretRefresh(IntPtr window)

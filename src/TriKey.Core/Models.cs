@@ -44,6 +44,15 @@ public sealed class ViSettings
     public bool MacroInEnglishMode { get; set; }
     public bool UseClipboardForUnicode { get; set; }
     public bool FixBrowserSuggest { get; set; } = true;
+    public bool RetypeAfterSwitch { get; set; } = true;
+    public bool Teencode { get; set; }
+    public bool LatexSymbols { get; set; }
+    public bool AutoCapitalize { get; set; }
+    public bool AutoSpaceAfterPunctuation { get; set; }
+    public bool ShortTyping { get; set; }
+    public bool TypoCorrection { get; set; }
+    public bool SpaceSlipCorrection { get; set; }
+    public bool VimMode { get; set; }
 }
 
 public sealed class ZhSettings
@@ -59,6 +68,8 @@ public sealed class AppConfig
 {
     public string Hotkey { get; set; } = "Ctrl+Space";
     public string QuickToolsHotkey { get; set; } = "Ctrl+.";
+    public string SettingsHotkey { get; set; } = "Ctrl+Alt+S";
+    public string ConvertSelectionHotkey { get; set; } = "Ctrl+Shift+F9";
     public List<string> RecentQuickItems { get; set; } = [];
     public bool StartWithWindows { get; set; }
     public bool RunAsAdmin { get; set; }

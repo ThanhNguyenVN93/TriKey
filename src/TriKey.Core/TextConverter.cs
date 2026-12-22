@@ -409,4 +409,24 @@ public static class TextConverter
         }
         return sb.ToString();
     }
+
+    /// <summary>
+    /// Auto-detects legacy Vietnamese encodings (VNI Windows or TCVN3) and converts to NFC Unicode.
+    /// </summary>
+    public static string ConvertLegacyToUnicode(string text)
+    {
+        if (string.IsNullOrEmpty(text)) return text;
+        for (var i = 0; i + 1 < text.Length; i++)
+        {
+            if (VniTwoCharStarts.Contains(char.ToLowerInvariant(text[i]))
+                && VniTwoCharMap.ContainsKey(text.Substring(i, 2).ToLowerInvariant()))
+                return VniToUnicode(text);
+        }
+        foreach (var ch in text)
+        {
+            if (TcvnToUnicodeMap.ContainsKey(ch))
+                return TcvnToUnicode(text);
+        }
+        return SafeNormalize(text, NormalizationForm.FormC);
+    }
 }

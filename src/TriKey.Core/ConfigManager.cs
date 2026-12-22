@@ -36,6 +36,7 @@ public sealed class ConfigManager
             config.Macros = macros;
             config.Hotkey ??= "Ctrl+Space";
             config.QuickToolsHotkey ??= "Ctrl+.";
+            config.SettingsHotkey ??= "Ctrl+Alt+S";
             config.RecentQuickItems = (config.RecentQuickItems ?? [])
                 .Where(x => !string.IsNullOrEmpty(x))
                 .Distinct(StringComparer.Ordinal)

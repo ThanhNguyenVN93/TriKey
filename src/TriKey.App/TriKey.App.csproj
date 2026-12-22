@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFrameworks>net10.0-windows;net48</TargetFrameworks>
+    <TargetFramework>net10.0-windows</TargetFramework>
     <LangVersion>latest</LangVersion>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
@@ -20,10 +20,6 @@
     <!-- "owner/repository" on GitHub used by "Check for updates"; empty disables it. -->
     <UpdateRepository>ThanhNguyenVN93/frm_trikey</UpdateRepository>
   </PropertyGroup>
-  <ItemGroup Condition="'$(TargetFramework)' == 'net48'">
-    <Reference Include="System.Net.Http" />
-    <Compile Include="..\TriKey.Core\Net48Polyfills.cs" Link="Net48Polyfills.cs" />
-  </ItemGroup>
   <ItemGroup>
     <Resource Include="Assets\trikey.ico" />
   </ItemGroup>
