@@ -54,6 +54,10 @@ public partial class SettingsWindow : Window
         Fill(QuickHotkeyBox, ["Ctrl+.", "Ctrl+Alt+E", "Alt+E", "Off"], c.QuickToolsHotkey);
         Fill(SettingsHotkeyBox, ["Ctrl+Alt+S", "Ctrl+Shift+F5", "Alt+S", "Off"], c.SettingsHotkey);
         Fill(ConvertHotkeyBox, ["Ctrl+Shift+F9", "Ctrl+Alt+C", "Off"], c.ConvertSelectionHotkey);
+        var jumpOptions = new[] { "Off", "Alt+1", "Alt+2", "Alt+3", "Alt+4", "Alt+5", "Alt+6" };
+        Fill(JumpEnBox, jumpOptions, c.JumpEnHotkey);
+        Fill(JumpViBox, jumpOptions, c.JumpViHotkey);
+        Fill(JumpZhBox, jumpOptions, c.JumpZhHotkey);
         Fill(RuleModeBox, Compat.GetEnumValues<InputMode>(), InputMode.EN);
         Fill(CharsetBox, Compat.GetEnumValues<ViCharset>(), c.Vi.Charset);
         Fill(MethodBox, Compat.GetEnumValues<ViInputMethod>(), c.Vi.InputMethod);
@@ -269,6 +273,10 @@ public partial class SettingsWindow : Window
         QuickHotkeyLabel.Text = t("settings.quickhotkey");
         SettingsHotkeyLabel.Text = t("settings.settingshotkey");
         ConvertHotkeyLabel.Text = t("settings.converthotkey");
+        JumpHotkeysLabel.Text = t("settings.jumphotkeys");
+        JumpEnLabel.Text = t("settings.jump.en");
+        JumpViLabel.Text = t("settings.jump.vi");
+        JumpZhLabel.Text = t("settings.jump.zh");
         SearchPlaceholder.Text = t("settings.search");
         DiagButton.Content = t("settings.diag");
         UndoButton.Content = t("tools.undo");
@@ -309,7 +317,7 @@ public partial class SettingsWindow : Window
         if (_expanded) UpdateExpandedHeight();
         SearchBar.Visibility = _expanded ? Visibility.Visible : Visibility.Collapsed;
         Tabs.Visibility = _expanded ? Visibility.Visible : Visibility.Collapsed;
-        ExpandButton.Content = _ime.T(_expanded ? "settings.collapse" : "settings.expand");
+        ExpandButton.Content = new AccessText { Text = _ime.T(_expanded ? "settings.collapse" : "settings.expand") };
         if (_expanded && IsLoaded)
             Dispatcher.BeginInvoke(ClampToWorkArea, DispatcherPriority.Loaded);
     }
@@ -582,6 +590,9 @@ public partial class SettingsWindow : Window
         BindCombo(QuickHotkeyBox, () => QuickHotkeyLabel.Text, () => c.QuickToolsHotkey, v => c.QuickToolsHotkey = v);
         BindCombo(SettingsHotkeyBox, () => SettingsHotkeyLabel.Text, () => c.SettingsHotkey, v => c.SettingsHotkey = v);
         BindCombo(ConvertHotkeyBox, () => ConvertHotkeyLabel.Text, () => c.ConvertSelectionHotkey, v => c.ConvertSelectionHotkey = v);
+        BindCombo(JumpEnBox, () => JumpEnLabel.Text, () => c.JumpEnHotkey, v => c.JumpEnHotkey = v);
+        BindCombo(JumpViBox, () => JumpViLabel.Text, () => c.JumpViHotkey, v => c.JumpViHotkey = v);
+        BindCombo(JumpZhBox, () => JumpZhLabel.Text, () => c.JumpZhHotkey, v => c.JumpZhHotkey = v);
         BindCombo(PageSizeBox, () => PageSizeLabel.Text, () => c.Zh.PageSize, v => c.Zh.PageSize = v);
 
         BindCheck(ShowOnStartupCheck, () => (string)ShowOnStartupCheck.Content, () => c.ShowSettingsOnStartup = ShowOnStartupCheck.IsChecked == true);

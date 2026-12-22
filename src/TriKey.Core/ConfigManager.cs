@@ -37,6 +37,10 @@ public sealed class ConfigManager
             config.Hotkey ??= "Ctrl+Space";
             config.QuickToolsHotkey ??= "Ctrl+.";
             config.SettingsHotkey ??= "Ctrl+Alt+S";
+            config.ConvertSelectionHotkey ??= "Ctrl+Shift+F9";
+            config.JumpEnHotkey ??= "Off";
+            config.JumpViHotkey ??= "Off";
+            config.JumpZhHotkey ??= "Off";
             config.RecentQuickItems = (config.RecentQuickItems ?? [])
                 .Where(x => !string.IsNullOrEmpty(x))
                 .Distinct(StringComparer.Ordinal)

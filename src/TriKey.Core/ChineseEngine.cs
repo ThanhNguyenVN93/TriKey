@@ -18,13 +18,19 @@ public sealed class UserEntry
 /// <summary>Pinyin engine over the rime-ice lexicon format. Candidate and user-DB words are stored Simplified.</summary>
 public sealed class ChineseEngine : IEngine
 {
-    private sealed record Entry(string Word, string Joined, string Initials, double Weight);
+    private readonly record struct Entry(string Word, string Joined, string Initials, double Weight);
 
-    private sealed record Lexicon(
-        List<Entry> All,
-        List<Entry> ByJoined,
-        Dictionary<string, List<Entry>> ByPinyin,
-        Dictionary<string, List<Entry>> ByInitials);
+    /// <summary>
+    /// Entries sorted by Joined (ties broken by Weight descending), plus a permutation of their indices
+    /// sorted by Initials. A rime-ice lexicon runs to ~1M entries; storing them as one struct array plus one
+    /// int[] permutation (instead of per-key Dictionary&lt;string, List&lt;Entry&gt;&gt; indices, which multiply
+    /// per-object/per-list overhead across hundreds of thousands of keys) keeps that at tens of MB instead of
+    /// several hundred.
+    /// </summary>
+    private sealed record Lexicon(Entry[] Entries, int[] ByInitialsOrder)
+    {
+        public int Count => Entries.Length;
+    }
 
     private const int VkBack = 0x08, VkReturn = 0x0D, VkEscape = 0x1B, VkSpace = 0x20, VkPageUp = 0x21, VkPageDown = 0x22;
     private const int MaxInput = 64, MaxPredictive = 100;
@@ -61,7 +67,7 @@ public sealed class ChineseEngine : IEngine
 
     public int DictionaryCount
     {
-        get { lock (_sync) return _lexicon.All.Count; }
+        get { lock (_sync) return _lexicon.Count; }
     }
 
     /// <summary>Reloads the embedded and external lexicons; the user dictionary is kept.</summary>
@@ -109,18 +115,60 @@ public sealed class ChineseEngine : IEngine
         LoadExternal(extDir, all, seen, token);
         token.ThrowIfCancellationRequested();
 
-        all.Sort((a, b) => b.Weight.CompareTo(a.Weight));
-        var byJoined = new List<Entry>(all);
-        byJoined.Sort((a, b) => string.CompareOrdinal(a.Joined, b.Joined));
-        var byPinyin = new Dictionary<string, List<Entry>>(StringComparer.Ordinal);
-        var byInitials = new Dictionary<string, List<Entry>>(StringComparer.Ordinal);
-        foreach (var e in all)
+        var entries = all.ToArray();
+        // Sorted by Joined so an exact or prefix pinyin lookup is a binary-search range; ties break by
+        // Weight descending so the first entry of a group is the one Segment() should prefer.
+        Array.Sort(entries, (a, b) =>
         {
-            token.ThrowIfCancellationRequested();
-            Add(byPinyin, e.Joined, e);
-            Add(byInitials, e.Initials, e);
+            var cmp = string.CompareOrdinal(a.Joined, b.Joined);
+            return cmp != 0 ? cmp : b.Weight.CompareTo(a.Weight);
+        });
+        token.ThrowIfCancellationRequested();
+
+        // A permutation of entries (not a copy) so an initials lookup is also a binary-search range.
+        var byInitialsOrder = new int[entries.Length];
+        for (var i = 0; i < byInitialsOrder.Length; i++) byInitialsOrder[i] = i;
+        Array.Sort(byInitialsOrder, (i, j) => string.CompareOrdinal(entries[i].Initials, entries[j].Initials));
+
+        return new Lexicon(entries, byInitialsOrder);
+    }
+
+    /// <summary>[start, start+count) within <paramref name="entries"/> (sorted by Joined) whose Joined equals <paramref name="key"/>.</summary>
+    private static (int Start, int Count) JoinedRange(Entry[] entries, string key)
+    {
+        int lo = 0, hi = entries.Length;
+        while (lo < hi)
+        {
+            var mid = lo + ((hi - lo) / 2);
+            if (string.CompareOrdinal(entries[mid].Joined, key) < 0) lo = mid + 1; else hi = mid;
         }
-        return new Lexicon(all, byJoined, byPinyin, byInitials);
+        var start = lo;
+        hi = entries.Length;
+        while (lo < hi)
+        {
+            var mid = lo + ((hi - lo) / 2);
+            if (string.CompareOrdinal(entries[mid].Joined, key) <= 0) lo = mid + 1; else hi = mid;
+        }
+        return (start, lo - start);
+    }
+
+    /// <summary>[start, start+count) within <paramref name="order"/> (a permutation of entries sorted by Initials) whose Initials equals <paramref name="key"/>.</summary>
+    private static (int Start, int Count) InitialsRange(Entry[] entries, int[] order, string key)
+    {
+        int lo = 0, hi = order.Length;
+        while (lo < hi)
+        {
+            var mid = lo + ((hi - lo) / 2);
+            if (string.CompareOrdinal(entries[order[mid]].Initials, key) < 0) lo = mid + 1; else hi = mid;
+        }
+        var start = lo;
+        hi = order.Length;
+        while (lo < hi)
+        {
+            var mid = lo + ((hi - lo) / 2);
+            if (string.CompareOrdinal(entries[order[mid]].Initials, key) <= 0) lo = mid + 1; else hi = mid;
+        }
+        return (start, lo - start);
     }
 
     private int PageSize => _settings.PageSize >= 45 ? 45 : Math.Max(5, Math.Min(9, _settings.PageSize));
@@ -323,15 +371,21 @@ public sealed class ChineseEngine : IEngine
 
         if (code.Length > 0)
         {
-            var full = new List<Entry>(_lexicon.ByPinyin.GetValueOrDefault(code) ?? []);
-            full.AddRange(_lexicon.ByInitials.GetValueOrDefault(code) ?? []);
-            foreach (var e in full) AddItem(e.Word, code, e.Weight, code.Length);
+            var entries = _lexicon.Entries;
+            var (pStart, pCount) = JoinedRange(entries, code);
+            for (var i = 0; i < pCount; i++) AddItem(entries[pStart + i].Word, code, entries[pStart + i].Weight, code.Length);
+            var (iStart, iCount) = InitialsRange(entries, _lexicon.ByInitialsOrder, code);
+            for (var i = 0; i < iCount; i++)
+            {
+                var e = entries[_lexicon.ByInitialsOrder[iStart + i]];
+                AddItem(e.Word, code, e.Weight, code.Length);
+            }
             // Words the user taught for this input (e.g. composed sentences).
             foreach (var taught in _user.Values.Where(u => u.Pinyin == code)) AddItem(taught.Word, code, 0, code.Length);
 
             list = [.. list.OrderByDescending(x => x.Weight)];
 
-            if (!_lexicon.ByPinyin.ContainsKey(code) && Segment(code) is { } sentence)
+            if (pCount == 0 && Segment(code) is { } sentence)
             {
                 var sentenceUser = _user.GetValueOrDefault(UserKey(code, sentence));
                 if (sentenceUser?.Deleted != true && seen.Add(sentence))
@@ -346,13 +400,20 @@ public sealed class ChineseEngine : IEngine
             for (var len = code.Length - 1; len > 0; len--)
             {
                 var prefix = code[..len];
-                if (_lexicon.ByPinyin.TryGetValue(prefix, out var matches))
-                    foreach (var e in matches) AddItem(e.Word, prefix, e.Weight, len);
+                var (mStart, mCount) = JoinedRange(entries, prefix);
+                for (var i = 0; i < mCount; i++) AddItem(entries[mStart + i].Word, prefix, entries[mStart + i].Weight, len);
             }
 
             // Nothing matched whole: still offer the first letter's abbreviation words.
-            if (list.Count == exactCount && exactCount == 0 && _lexicon.ByInitials.TryGetValue(code[..1], out var first))
-                foreach (var e in first) AddItem(e.Word, code[..1], e.Weight, 1);
+            if (list.Count == exactCount && exactCount == 0)
+            {
+                var (fStart, fCount) = InitialsRange(entries, _lexicon.ByInitialsOrder, code[..1]);
+                for (var i = 0; i < fCount; i++)
+                {
+                    var e = entries[_lexicon.ByInitialsOrder[fStart + i]];
+                    AddItem(e.Word, code[..1], e.Weight, 1);
+                }
+            }
         }
 
         _candidates = [.. list.OrderByDescending(x => x.IsPinned)
@@ -361,22 +422,16 @@ public sealed class ChineseEngine : IEngine
 
     private IEnumerable<Entry> FindPredictive(string code)
     {
-        var byJoined = _lexicon.ByJoined;
-        var lo = 0;
-        var hi = byJoined.Count;
-        while (lo < hi)
-        {
-            var mid = lo + ((hi - lo) / 2);
-            if (string.CompareOrdinal(byJoined[mid].Joined, code) < 0) lo = mid + 1;
-            else hi = mid;
-        }
+        var entries = _lexicon.Entries;
+        var (start, count) = JoinedRange(entries, code);
+        var lo = start + count; // past the exact matches, at the first entry longer than code
         const int scanCap = 2000;
         var matches = new List<Entry>();
-        for (var i = lo; i < byJoined.Count && matches.Count < scanCap; i++)
+        for (var i = lo; i < entries.Length && matches.Count < scanCap; i++)
         {
-            var e = byJoined[i];
+            var e = entries[i];
             if (!e.Joined.StartsWith(code, StringComparison.Ordinal)) break;
-            if (e.Joined.Length > code.Length) matches.Add(e);
+            matches.Add(e);
         }
         return matches.OrderByDescending(x => x.Weight).Take(MaxPredictive);
     }
@@ -399,8 +454,9 @@ public sealed class ChineseEngine : IEngine
             for (var start = 0; start < end; start++)
             {
                 if (best[start] is not { } previous) continue;
-                if (!_lexicon.ByPinyin.TryGetValue(code[start..end], out var matches)) continue;
-                var entry = matches[0];
+                var (mStart, mCount) = JoinedRange(_lexicon.Entries, code[start..end]);
+                if (mCount == 0) continue;
+                var entry = _lexicon.Entries[mStart]; // highest weight within the group (sort order)
                 var score = previous.Score + Math.Log(entry.Weight + 1) - 100;
                 if (best[end] is not { } current || score > current.Score) best[end] = (score, start, entry.Word);
             }
@@ -518,12 +574,6 @@ public sealed class ChineseEngine : IEngine
     }
 
     // ---- loading ----
-
-    private static void Add(Dictionary<string, List<Entry>> map, string key, Entry e)
-    {
-        if (!map.TryGetValue(key, out var list)) map[key] = list = [];
-        list.Add(e);
-    }
 
     private static void LoadExternal(string? dir, List<Entry> all, HashSet<(string, string)> seen, CancellationToken token)
     {

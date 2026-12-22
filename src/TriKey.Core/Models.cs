@@ -68,8 +68,14 @@ public sealed class AppConfig
 {
     public string Hotkey { get; set; } = "Ctrl+Space";
     public string QuickToolsHotkey { get; set; } = "Ctrl+.";
+    /// <summary>Opens the Settings window. "Off" disables.</summary>
     public string SettingsHotkey { get; set; } = "Ctrl+Alt+S";
+    /// <summary>Converts selected legacy text to Unicode. "Off" disables.</summary>
     public string ConvertSelectionHotkey { get; set; } = "Ctrl+Shift+F9";
+    /// <summary>Direct-jump hotkeys to a specific mode (e.g. "Alt+1"), on top of the cycle hotkey above. "Off" disables.</summary>
+    public string JumpEnHotkey { get; set; } = "Off";
+    public string JumpViHotkey { get; set; } = "Off";
+    public string JumpZhHotkey { get; set; } = "Off";
     public List<string> RecentQuickItems { get; set; } = [];
     public bool StartWithWindows { get; set; }
     public bool RunAsAdmin { get; set; }
