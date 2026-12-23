@@ -252,6 +252,7 @@ public sealed class VietnameseEngine : IEngine
                     : c == '(' ? _letters.Any(l => l.Base == 'a')
                     : c == '+' ? _letters.Any(l => l.Base is 'o' or 'u')
                     : c == '0' && _tone != 0),
+            ViInputMethod.Custom => _letters.Count > 0 && !_locked && IsCustomKeyChar(c),
             _ => false,
         };
     }
@@ -406,6 +407,7 @@ public sealed class VietnameseEngine : IEngine
         {
             ViInputMethod.VNI => ApplyVni(c),
             ViInputMethod.VIQR => ApplyViqr(c, k),
+            ViInputMethod.Custom => ApplyCustom(c, k),
             _ => ApplyTelex(c, k),
         };
         if (!handled) _letters.Add(Plain(c));
@@ -463,6 +465,54 @@ public sealed class VietnameseEngine : IEngine
         '+' => SetHorn(c),
         _ => k == 'd' && SetBar(c),
     };
+
+    private char GetCustomKey(string action)
+    {
+        if (_settings.CustomKeymap is null || !_settings.CustomKeymap.TryGetValue(action, out var val)
+            || string.IsNullOrEmpty(val))
+            return '\0';
+        return char.ToLowerInvariant(val[0]);
+    }
+
+    private bool IsCustomKeyChar(char c)
+    {
+        var k = char.ToLowerInvariant(c);
+        if (_settings.CustomKeymap is null) return false;
+        foreach (var val in _settings.CustomKeymap.Values)
+            if (!string.IsNullOrEmpty(val) && char.ToLowerInvariant(val[0]) == k)
+                return true;
+        return false;
+    }
+
+    private bool ApplyCustom(char c, char k)
+    {
+        if (k == GetCustomKey("acute")) return SetTone(1, c);
+        if (k == GetCustomKey("grave")) return SetTone(2, c);
+        if (k == GetCustomKey("hook")) return SetTone(3, c);
+        if (k == GetCustomKey("tilde")) return SetTone(4, c);
+        if (k == GetCustomKey("dot")) return SetTone(5, c);
+        if (k == GetCustomKey("remove")) return SetTone(0, c);
+
+        var hatKey = GetCustomKey("hat");
+        if (hatKey == '\0')
+        {
+            if (k is 'a' or 'e' or 'o') return SetMark(c, Mark.Hat, k.ToString());
+        }
+        else if (k == hatKey)
+        {
+            return SetMark(c, Mark.Hat, "aeo");
+        }
+
+        var hornKey = GetCustomKey("horn");
+        var breveKey = GetCustomKey("breve");
+        if (hornKey != '\0' && hornKey == breveKey && k == hornKey)
+            return ApplyW(c);
+        if (k == hornKey) return SetHorn(c);
+        if (k == breveKey) return SetMark(c, Mark.Breve, "a");
+
+        if (k == GetCustomKey("bar")) return SetBar(c);
+        return false;
+    }
 
     private bool SetTone(int tone, char c)
     {
@@ -1040,6 +1090,8 @@ public sealed class VietnameseEngine : IEngine
         {
             ViInputMethod.VNI => ch is >= '1' and <= '5',
             ViInputMethod.VIQR => ch is '\'' or '`' or '?' or '~' or '.',
+            ViInputMethod.Custom => k != '\0' && (k == GetCustomKey("acute") || k == GetCustomKey("grave")
+                || k == GetCustomKey("hook") || k == GetCustomKey("tilde") || k == GetCustomKey("dot")),
             _ => k is 's' or 'f' or 'r' or 'x' or 'j',
         };
     }

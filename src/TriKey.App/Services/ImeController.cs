@@ -32,6 +32,7 @@ public sealed class ImeController : IDisposable
     private static readonly uint FmtExcludeMonitor = RegisterClipboardFormat("ExcludeClipboardContentFromMonitorProcessing");
     private static readonly uint FmtHistory = RegisterClipboardFormat("CanIncludeInClipboardHistory");
     private static readonly uint FmtCloud = RegisterClipboardFormat("CanUploadToCloudClipboard");
+    private static readonly uint CF_RTF = RegisterClipboardFormat("Rich Text Format");
     private string? _lastProcess;
     private bool _chordArmed;
     private uint _hotkeyHeldVk;
@@ -51,11 +52,17 @@ public sealed class ImeController : IDisposable
     private Point? _uiaCaret;
     private int _uiaInFlight;
     private long _uiaSeq;
+    public PhraseCorrector PhraseCorrector => _phraseCorrector;
+    public TypingStats Stats { get; } = new();
     private readonly RetypeBuffer _retypeBuffer = new();
+    private readonly PhraseCorrector _phraseCorrector = new();
+    private readonly StringBuilder _currentWord = new();
     private (int BackspaceCount, string Replacement)? _pendingRetype;
     private volatile bool _isPasswordField;
+    private volatile bool _isFullscreenGame;
     private IntPtr _passwordWindow;
     private int _passwordInFlight;
+    private int _fontCheckInFlight;
 
     public ImeController()
     {
@@ -79,9 +86,9 @@ public sealed class ImeController : IDisposable
     private readonly string _userDbPath;
     private ChineseEngine? _chinese;
 
-    public AppConfig Config { get; }
+    public AppConfig Config { get; private set; }
     public ModeRouter Router { get; }
-    public VietnameseEngine Vietnamese { get; }
+    public VietnameseEngine Vietnamese { get; private set; }
     public ChineseEngine Chinese => _chinese ??= new ChineseEngine(Config.Zh, _userDbPath);
 
     public void UnloadChineseIfDisabled()
@@ -147,6 +154,7 @@ public sealed class ImeController : IDisposable
     public void Dispose()
     {
         if (_disposed) return;
+        Stats.SaveIfDirty();
         _disposed = true;
         _timer.Stop();
         _clipboardRestoreTimer?.Stop();
@@ -214,6 +222,17 @@ public sealed class ImeController : IDisposable
         });
     }
 
+    public void ReloadAfterBackupImport()
+    {
+        var fresh = _configManager.Load();
+        Config = fresh;
+        Vietnamese = new VietnameseEngine(Config.Vi, Config.Macros);
+        _chinese = null;
+        _phraseCorrector.Reload();
+        ResetEngines();
+        ConfigChanged?.Invoke();
+    }
+
     public void SaveConfig()
     {
         try
@@ -244,6 +263,8 @@ public sealed class ImeController : IDisposable
         _macroWindow = IntPtr.Zero;
         _terminalWindow = IntPtr.Zero;
         _vimTracker.Reset();
+        _phraseCorrector.Reset();
+        _currentWord.Clear();
         _ctrlTapArmed = false;
         _uiaWindow = IntPtr.Zero;
         _uiaCaret = null;
@@ -368,7 +389,7 @@ public sealed class ImeController : IDisposable
         if (inputs.Count > 0) SendInput((uint)inputs.Count, [.. inputs], Marshal.SizeOf<INPUT>());
     }
 
-    private bool TrySetClipboardText(string text)
+    private bool TrySetClipboardText(string text, string? rtf = null)
     {
         if (_disposed || !_dispatcher.CheckAccess()) return false;
         _clipboardWindow ??= new HwndSource(new HwndSourceParameters("TriKeyClipboard") { ParentWindow = HWND_MESSAGE });
@@ -378,6 +399,7 @@ public sealed class ImeController : IDisposable
         // Allocate all native clipboard blocks before opening/emptying the clipboard.
         var hText = AllocUnicodeText(text);
         if (hText == IntPtr.Zero) return false;
+        var hRtf = !string.IsNullOrEmpty(rtf) && CF_RTF != 0 ? AllocAsciiText(rtf!) : IntPtr.Zero;
         var hMonitor = FmtExcludeMonitor != 0 ? AllocDword(1) : IntPtr.Zero;
         var hHistory = FmtHistory != 0 ? AllocDword(0) : IntPtr.Zero;
         var hCloud = FmtCloud != 0 ? AllocDword(0) : IntPtr.Zero;
@@ -395,6 +417,8 @@ public sealed class ImeController : IDisposable
             if (!EmptyClipboard()) return false;
             if (SetClipboardData(CF_UNICODETEXT, hText) == IntPtr.Zero) return false;
             hText = IntPtr.Zero; // ownership transferred to Windows
+            if (hRtf != IntPtr.Zero && SetClipboardData(CF_RTF, hRtf) != IntPtr.Zero)
+                hRtf = IntPtr.Zero;
 
             TransferExclusionFormat(FmtExcludeMonitor, ref hMonitor);
             TransferExclusionFormat(FmtHistory, ref hHistory);
@@ -409,6 +433,7 @@ public sealed class ImeController : IDisposable
                 CloseClipboard();
             }
             FreeIfOwned(hText);
+            FreeIfOwned(hRtf);
             FreeIfOwned(hMonitor);
             FreeIfOwned(hHistory);
             FreeIfOwned(hCloud);
@@ -463,6 +488,42 @@ public sealed class ImeController : IDisposable
             FreeIfOwned(hMonitor);
             FreeIfOwned(hHistory);
             FreeIfOwned(hCloud);
+        }
+    }
+
+    private static string? ReadClipboardAsciiUnlocked(uint format)
+    {
+        if (format == 0) return null;
+        var handle = GetClipboardData(format);
+        if (handle == IntPtr.Zero) return null;
+        var ptr = GlobalLock(handle);
+        if (ptr == IntPtr.Zero) return null;
+        try
+        {
+            return Marshal.PtrToStringAnsi(ptr);
+        }
+        finally
+        {
+            GlobalUnlock(handle);
+        }
+    }
+
+    private static IntPtr AllocAsciiText(string text)
+    {
+        var bytes = System.Text.Encoding.ASCII.GetBytes(text);
+        var hGlobal = GlobalAlloc(GMEM_MOVEABLE, checked((nuint)(bytes.Length + 1)));
+        if (hGlobal == IntPtr.Zero) return IntPtr.Zero;
+        var ptr = GlobalLock(hGlobal);
+        if (ptr == IntPtr.Zero) { GlobalFree(hGlobal); return IntPtr.Zero; }
+        try
+        {
+            Marshal.Copy(bytes, 0, ptr, bytes.Length);
+            Marshal.WriteByte(ptr, bytes.Length, 0);
+            return hGlobal;
+        }
+        finally
+        {
+            GlobalUnlock(hGlobal);
         }
     }
 
@@ -773,6 +834,51 @@ public sealed class ImeController : IDisposable
             return true;
         }
 
+        if (!win && Config.QuickConvertHotkey switch
+            {
+                "Ctrl+Shift+F10" => vk == 0x79 && ctrl && shift && !alt,
+                "Ctrl+Alt+Q" => vk == 0x51 && ctrl && alt && !shift && !Down(0xA5),
+                _ => false,
+            })
+        {
+            if (_hotkeyHeldVk != vk)
+            {
+                _hotkeyHeldVk = vk;
+                _dispatcher.BeginInvoke(() => _ = QuickConvertAsync());
+            }
+            return true;
+        }
+
+        if (!win && Config.ConvertToViHotkey switch
+            {
+                "Alt+Shift+Z" => vk == 0x5A && alt && shift && !ctrl,
+                "Ctrl+Shift+Z" => vk == 0x5A && ctrl && shift && !alt,
+                _ => false,
+            })
+        {
+            if (_hotkeyHeldVk != vk)
+            {
+                _hotkeyHeldVk = vk;
+                _dispatcher.BeginInvoke(() => _ = ConvertToViWithPreviewAsync());
+            }
+            return true;
+        }
+
+        if (!win && Config.RemoteShortcutHotkey switch
+            {
+                "Ctrl+Shift+M" => vk == 0x4D && ctrl && shift && !alt,
+                "Ctrl+Alt+M" => vk == 0x4D && ctrl && alt && !shift && !Down(0xA5),
+                _ => false,
+            })
+        {
+            if (_hotkeyHeldVk != vk)
+            {
+                _hotkeyHeldVk = vk;
+                _dispatcher.BeginInvoke(() => _ = OpenRemoteShortcutAsync());
+            }
+            return true;
+        }
+
         if (alt && !shift && !win && (!ctrl || Down(0xA5)))   // ignore the phantom Ctrl that AltGr (right Alt) synthesizes
         {
             InputMode? jump = vk switch
@@ -805,14 +911,19 @@ public sealed class ImeController : IDisposable
             _hotkeyHeldVk = 0;
             _chordArmed = false;
             _isPasswordField = false;
+            _isFullscreenGame = IsFullscreenWindow(window);
             ResetEngines();
             RequestPasswordFieldCheck(window);
+            RequestFontCharsetCheck(window);
         }
         else if (clicked)
         {
             Vietnamese.Reset();   // the caret may have moved
             _retypeBuffer.Clear();
+            _phraseCorrector.Reset();
+            _currentWord.Clear();
             RequestPasswordFieldCheck(window);
+            RequestFontCharsetCheck(window);
         }
 
         if (win)
@@ -821,7 +932,7 @@ public sealed class ImeController : IDisposable
             return false;
         }
 
-        if (_isPasswordField)
+        if (_isPasswordField || (Config.GameModeFullscreen && _isFullscreenGame))
         {
             _retypeBuffer.Clear();
             Vietnamese.Reset();
@@ -863,8 +974,249 @@ public sealed class ImeController : IDisposable
             InputMode.ZH => Chinese.ProcessKey(key),
             _ => allowMacro ? Vietnamese.ProcessMacroOnly(key) : EngineResult.PassThrough,
         };
+        if (Router.CurrentMode == InputMode.VI && Config.Vi.PhraseCorrection)
+        {
+            var phraseResult = ProcessPhraseCorrection(key, vk, result);
+            if (phraseResult is not null)
+            {
+                Stats.RecordCorrection();
+                Apply(phraseResult);
+                return true;
+            }
+        }
+        if (key.Char == ' ' && !key.IsCtrl && !key.IsAlt)
+        {
+            Stats.RecordWord(Router.CurrentMode);
+            if (Stats.Snapshot() is var s && (s.WordsVi + s.WordsZh + s.WordsEn) % 50 == 0)
+                Stats.SaveIfDirty();
+        }
         Apply(result);
         return result.Handled;
+    }
+
+    private EngineResult? ProcessPhraseCorrection(KeyEvent key, uint vk, EngineResult result)
+    {
+        if (key.IsCtrl || key.IsAlt)
+        {
+            _phraseCorrector.Reset();
+            _currentWord.Clear();
+            return null;
+        }
+
+        if (!result.Handled)
+        {
+            if (vk == 0x08)
+            {
+                if (_currentWord.Length > 0) _currentWord.Length--;
+                return null;
+            }
+            if (key.Char == ' ')
+            {
+                var word = _currentWord.ToString();
+                _currentWord.Clear();
+                if (_phraseCorrector.OnWordCommitted(word, ' ') is { } fix)
+                {
+                    return new EngineResult
+                    {
+                        Handled = true,
+                        BackspaceCount = fix.BackspaceCount,
+                        CommitText = fix.Replacement + " ",
+                    };
+                }
+                return null;
+            }
+            if (key.Char == '\0' || char.IsWhiteSpace(key.Char) || char.IsPunctuation(key.Char))
+            {
+                _phraseCorrector.Reset();
+                _currentWord.Clear();
+                return null;
+            }
+            _currentWord.Append(key.Char);
+            return null;
+        }
+
+        if (result.BackspaceCount > 0)
+        {
+            int remove = Math.Min(result.BackspaceCount, _currentWord.Length);
+            _currentWord.Remove(_currentWord.Length - remove, remove);
+        }
+        if (!string.IsNullOrEmpty(result.CommitText))
+        {
+            if (result.CommitText.EndsWith(" ", StringComparison.Ordinal))
+            {
+                _currentWord.Append(result.CommitText.TrimEnd(' '));
+                var word = _currentWord.ToString();
+                _currentWord.Clear();
+                if (_phraseCorrector.OnWordCommitted(word, ' ') is { } fix)
+                {
+                    Apply(result);
+                    return new EngineResult
+                    {
+                        Handled = true,
+                        BackspaceCount = fix.BackspaceCount + 1,
+                        CommitText = fix.Replacement + " ",
+                    };
+                }
+            }
+            else
+            {
+                _currentWord.Append(result.CommitText);
+            }
+        }
+        return null;
+    }
+
+    private async Task QuickConvertAsync()
+    {
+        try
+        {
+            if (_disposed || _isPasswordField) return;
+            var target = GetForegroundWindow();
+            await Task.Delay(60);
+            if (_disposed) return;
+
+            var release = new List<INPUT>(6);
+            foreach (var vk in HeldShiftKeys()) release.Add(Key(vk, 0, KEYEVENTF_KEYUP));
+            if (Down(VkControl)) release.Add(Key(VkControl, 0, KEYEVENTF_KEYUP));
+            if (release.Count > 0) Send(release);
+
+            Send([
+                Key(VkControl, 0, 0),
+                Key(0x43, 0, 0),
+                Key(0x43, 0, KEYEVENTF_KEYUP),
+                Key(VkControl, 0, KEYEVENTF_KEYUP),
+            ]);
+            await Task.Delay(50);
+            if (_disposed) return;
+
+            var (selected, selectedRtf) = ReadClipboardTextAndRtf();
+            if (string.IsNullOrEmpty(selected) && string.IsNullOrEmpty(selectedRtf)) return;
+
+            var dlg = new Windows.QuickConvertWindow(Config.Language);
+            if (dlg.ShowDialog() != true || dlg.SelectedAction is not { } action || _disposed) return;
+
+            string plain = selected ?? "";
+            string convertedText = action switch
+            {
+                Windows.QuickConvertAction.ToUnicode => TextConverter.ConvertLegacyToUnicode(plain),
+                Windows.QuickConvertAction.StripAccents => TextConverter.StripVietnameseAccents(plain),
+                Windows.QuickConvertAction.UpperCase => TextConverter.ToUpperCase(plain),
+                Windows.QuickConvertAction.LowerCase => TextConverter.ToLowerCase(plain),
+                Windows.QuickConvertAction.TitleCase => TextConverter.ToTitleCase(plain),
+                Windows.QuickConvertAction.ToTraditional => TextConverter.ToTraditionalChinese(plain),
+                Windows.QuickConvertAction.ToSimplified => TextConverter.ToSimplifiedChinese(plain),
+                _ => plain,
+            };
+            string? convertedRtf = action == Windows.QuickConvertAction.ToUnicode && !string.IsNullOrEmpty(selectedRtf)
+                ? TextConverter.ConvertLegacyRtfToUnicode(selectedRtf!)
+                : null;
+
+            if (target != IntPtr.Zero)
+            {
+                SetForegroundWindow(target);
+                await Task.Delay(50);
+            }
+            if (TrySetClipboardText(convertedText, convertedRtf))
+            {
+                Send([
+                    Key(VkControl, 0, 0),
+                    Key(0x56, 0, 0),
+                    Key(0x56, 0, KEYEVENTF_KEYUP),
+                    Key(VkControl, 0, KEYEVENTF_KEYUP),
+                ]);
+                ResetEngines();
+            }
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine(ex);
+        }
+    }
+
+    private async Task ConvertToViWithPreviewAsync()
+    {
+        try
+        {
+            if (_disposed || _isPasswordField) return;
+            var target = GetForegroundWindow();
+            await Task.Delay(60);
+            if (_disposed) return;
+
+            var release = new List<INPUT>(6);
+            foreach (var vk in HeldShiftKeys()) release.Add(Key(vk, 0, KEYEVENTF_KEYUP));
+            if (Down(VkControl)) release.Add(Key(VkControl, 0, KEYEVENTF_KEYUP));
+            if (release.Count > 0) Send(release);
+
+            Send([
+                Key(VkControl, 0, 0),
+                Key(0x43, 0, 0),
+                Key(0x43, 0, KEYEVENTF_KEYUP),
+                Key(VkControl, 0, KEYEVENTF_KEYUP),
+            ]);
+            await Task.Delay(50);
+            if (_disposed) return;
+
+            var (selected, _) = ReadClipboardTextAndRtf();
+            if (string.IsNullOrEmpty(selected)) return;
+
+            var restored = TextConverter.RestoreVietnameseFromRaw(selected!, Config.Vi);
+            var preview = new Windows.RetypePreviewWindow(selected!, restored, Config.Language);
+            if (preview.ShowDialog() != true || _disposed) return;
+
+            if (target != IntPtr.Zero)
+            {
+                SetForegroundWindow(target);
+                await Task.Delay(50);
+            }
+            if (TrySetClipboardText(preview.ResultText))
+            {
+                Send([
+                    Key(VkControl, 0, 0),
+                    Key(0x56, 0, 0),
+                    Key(0x56, 0, KEYEVENTF_KEYUP),
+                    Key(VkControl, 0, KEYEVENTF_KEYUP),
+                ]);
+                ResetEngines();
+            }
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine(ex);
+        }
+    }
+
+    private async Task OpenRemoteShortcutAsync()
+    {
+        try
+        {
+            if (_disposed) return;
+            var target = GetForegroundWindow();
+            await Task.Delay(30);
+            if (_disposed) return;
+
+            var dlg = new Windows.RemoteShortcutWindow(Config.Macros, Config.Language);
+            if (dlg.ShowDialog() != true || string.IsNullOrEmpty(dlg.SelectedExpansion) || _disposed) return;
+
+            if (target != IntPtr.Zero)
+            {
+                SetForegroundWindow(target);
+                await Task.Delay(50);
+            }
+            if (TrySetClipboardText(dlg.SelectedExpansion!))
+            {
+                Send([
+                    Key(VkControl, 0, 0),
+                    Key(0x56, 0, 0),
+                    Key(0x56, 0, KEYEVENTF_KEYUP),
+                    Key(VkControl, 0, KEYEVENTF_KEYUP),
+                ]);
+                ResetEngines();
+            }
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine(ex);
+        }
     }
 
     private async Task ConvertSelectionAsync()
@@ -892,12 +1244,15 @@ public sealed class ImeController : IDisposable
             await Task.Delay(50);
             if (_disposed) return;
 
-            var selected = ReadClipboardText();
-            if (string.IsNullOrEmpty(selected)) return;
-            var converted = TextConverter.ConvertLegacyToUnicode(selected);
-            if (converted == selected) return;
+            var (selected, selectedRtf) = ReadClipboardTextAndRtf();
+            if (string.IsNullOrEmpty(selected) && string.IsNullOrEmpty(selectedRtf)) return;
+            var converted = string.IsNullOrEmpty(selected) ? "" : TextConverter.ConvertLegacyToUnicode(selected!);
+            var convertedRtf = string.IsNullOrEmpty(selectedRtf) ? null : TextConverter.ConvertLegacyRtfToUnicode(selectedRtf!);
+            bool textChanged = !string.Equals(converted, selected ?? "", StringComparison.Ordinal);
+            bool rtfChanged = convertedRtf is not null && !string.Equals(convertedRtf, selectedRtf, StringComparison.Ordinal);
+            if (!textChanged && !rtfChanged) return;
 
-            if (TrySetClipboardText(converted))
+            if (TrySetClipboardText(converted, rtfChanged ? convertedRtf : null))
             {
                 var paste = new List<INPUT>(4)
                 {
@@ -916,14 +1271,34 @@ public sealed class ImeController : IDisposable
         }
     }
 
-    private string? ReadClipboardText()
+    private (string? Text, string? Rtf) ReadClipboardTextAndRtf()
     {
-        if (_disposed || !_dispatcher.CheckAccess()) return null;
+        if (_disposed || !_dispatcher.CheckAccess()) return (null, null);
         _clipboardWindow ??= new HwndSource(new HwndSourceParameters("TriKeyClipboard") { ParentWindow = HWND_MESSAGE });
         var hwnd = _clipboardWindow.Handle;
-        if (hwnd == IntPtr.Zero || !OpenClipboard(hwnd)) return null;
-        try { return ReadClipboardTextUnlocked(); }
+        if (hwnd == IntPtr.Zero || !OpenClipboard(hwnd)) return (null, null);
+        try { return (ReadClipboardTextUnlocked(), ReadClipboardAsciiUnlocked(CF_RTF)); }
         finally { CloseClipboard(); }
+    }
+
+    private static bool IsFullscreenWindow(IntPtr hwnd)
+    {
+        if (hwnd == IntPtr.Zero || hwnd == GetShellWindow() || hwnd == GetDesktopWindow()) return false;
+        GetWindowThreadProcessId(hwnd, out var pid);
+        if (pid == 0 || pid == Environment.ProcessId) return false;
+
+        var proc = ProcessName(pid);
+        if (string.Equals(proc, "explorer.exe", StringComparison.OrdinalIgnoreCase)) return false;
+
+        if (!GetWindowRect(hwnd, out var rect)) return false;
+        var mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+        if (mon == IntPtr.Zero) return false;
+        var mi = new MONITORINFO { cbSize = (uint)Marshal.SizeOf<MONITORINFO>() };
+        if (!GetMonitorInfo(mon, ref mi)) return false;
+
+        return rect.Right > rect.Left && rect.Bottom > rect.Top
+            && rect.Left <= mi.rcMonitor.Left && rect.Top <= mi.rcMonitor.Top
+            && rect.Right >= mi.rcMonitor.Right && rect.Bottom >= mi.rcMonitor.Bottom;
     }
 
     private void Apply(EngineResult result)
@@ -1054,6 +1429,63 @@ public sealed class ImeController : IDisposable
             && (cursor.X < r.Left || cursor.X > r.Right || cursor.Y < r.Top || cursor.Y > r.Bottom))
             return new Point(r.Left + 40, r.Bottom - 120);
         return new Point(cursor.X, cursor.Y + 20);
+    }
+
+    private void RequestFontCharsetCheck(IntPtr window)
+    {
+        if (_disposed || window == IntPtr.Zero || !Config.Vi.AutoCharsetByFont || Router.CurrentMode != InputMode.VI)
+            return;
+        if (Interlocked.CompareExchange(ref _fontCheckInFlight, 1, 0) != 0) return;
+
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                GetWindowThreadProcessId(window, out var pid);
+                var proc = ProcessName(pid);
+                if (proc is null || !(proc.Equals("winword.exe", StringComparison.OrdinalIgnoreCase)
+                    || proc.Equals("excel.exe", StringComparison.OrdinalIgnoreCase)
+                    || proc.Equals("powerpnt.exe", StringComparison.OrdinalIgnoreCase)
+                    || proc.Equals("acad.exe", StringComparison.OrdinalIgnoreCase)
+                    || proc.Equals("zwcad.exe", StringComparison.OrdinalIgnoreCase)))
+                    return;
+
+                string? fontName = null;
+                try
+                {
+                    var el = AutomationElement.FocusedElement;
+                    if (el is not null && el.Current.ProcessId != Compat.ProcessId
+                        && el.TryGetCurrentPattern(TextPattern.Pattern, out var pat) && pat is TextPattern tp)
+                    {
+                        var sel = tp.GetSelection();
+                        if (sel.Length > 0 && sel[0].GetAttributeValue(TextPattern.FontNameAttribute) is string f)
+                            fontName = f;
+                    }
+                }
+                catch { }
+
+                if (string.IsNullOrWhiteSpace(fontName) || _disposed) return;
+                ViCharset detected = fontName.StartsWith(".Vn", StringComparison.OrdinalIgnoreCase)
+                    ? ViCharset.TCVN3
+                    : fontName.StartsWith("VNI-", StringComparison.OrdinalIgnoreCase)
+                        ? ViCharset.VNIWindows
+                        : ViCharset.Unicode;
+
+                _dispatcher.BeginInvoke(() =>
+                {
+                    if (_disposed || _typingWindow != window || !Config.Vi.AutoCharsetByFont) return;
+                    if (Config.Vi.Charset != detected)
+                    {
+                        Config.Vi.Charset = detected;
+                        Vietnamese.Reset();
+                    }
+                });
+            }
+            finally
+            {
+                Volatile.Write(ref _fontCheckInFlight, 0);
+            }
+        });
     }
 
     private void RequestPasswordFieldCheck(IntPtr window)

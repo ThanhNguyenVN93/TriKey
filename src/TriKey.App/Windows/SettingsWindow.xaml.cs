@@ -45,15 +45,20 @@ public partial class SettingsWindow : Window
             : "Tạm dùng clipboard (Ctrl+V) khi app chặn SendInput (tự ẩn khỏi lịch sử Win+V; khôi phục văn bản cũ sau khi dán).";
         BeepCheck.IsChecked = c.BeepOnModeSwitch;
         NotifyCheck.IsChecked = c.ShowModeNotification;
+        GameModeCheck.IsChecked = c.GameModeFullscreen;
         ShowOnStartupCheck.IsChecked = c.ShowSettingsOnStartup;
         HideBarCheck.IsChecked = c.HideFloatingBar;
         EnableZhCheck.IsChecked = c.EnableChinese;
         AutoUpdateCheck.IsChecked = c.AutoUpdate;
         Fill(HotkeyBox, ["Ctrl+Space", "Ctrl+Shift", "Alt+Z"], c.Hotkey);
+        Fill(ThemeBox, Compat.GetEnumValues<AppThemeMode>(), c.Theme);
         Fill(LanguageBox, ["vi", "en"], c.Language);
         Fill(QuickHotkeyBox, ["Ctrl+.", "Ctrl+Alt+E", "Alt+E", "Off"], c.QuickToolsHotkey);
         Fill(SettingsHotkeyBox, ["Ctrl+Alt+S", "Ctrl+Shift+F5", "Alt+S", "Off"], c.SettingsHotkey);
         Fill(ConvertHotkeyBox, ["Ctrl+Shift+F9", "Ctrl+Alt+C", "Off"], c.ConvertSelectionHotkey);
+        Fill(QuickConvertHotkeyBox, ["Ctrl+Shift+F10", "Ctrl+Alt+Q", "Off"], c.QuickConvertHotkey);
+        Fill(ConvertToViHotkeyBox, ["Alt+Shift+Z", "Ctrl+Shift+Z", "Off"], c.ConvertToViHotkey);
+        Fill(RemoteHotkeyBox, ["Ctrl+Shift+M", "Ctrl+Alt+M", "Off"], c.RemoteShortcutHotkey);
         var jumpOptions = new[] { "Off", "Alt+1", "Alt+2", "Alt+3", "Alt+4", "Alt+5", "Alt+6" };
         Fill(JumpEnBox, jumpOptions, c.JumpEnHotkey);
         Fill(JumpViBox, jumpOptions, c.JumpViHotkey);
@@ -70,7 +75,6 @@ public partial class SettingsWindow : Window
         StartupCheck.ToolTip = c.Language == "en"
             ? "Automatically start TriKey when you sign in to Windows."
             : "Tự động mở TriKey khi bạn bật máy tính.";
-        DarkCheck.IsChecked = c.DarkMode;
         AppAwareCheck.IsChecked = c.AppAwareMode;
         FreeMarkingCheck.IsChecked = c.Vi.FreeMarking;
         ModernToneCheck.IsChecked = c.Vi.ModernTone;
@@ -94,6 +98,8 @@ public partial class SettingsWindow : Window
         TypoCheck.IsChecked = c.Vi.TypoCorrection;
         SpaceSlipCheck.IsChecked = c.Vi.SpaceSlipCorrection;
         VimModeCheck.IsChecked = c.Vi.VimMode;
+        PhraseCheck.IsChecked = c.Vi.PhraseCorrection;
+        AutoCharsetByFontCheck.IsChecked = c.Vi.AutoCharsetByFont;
         ApplyChineseTabVisibility(c.EnableChinese);
         HookInstantSave();
         _initializing = false;
@@ -197,6 +203,25 @@ public partial class SettingsWindow : Window
         MacroGroup.Header = t("settings.macros");
         SystemGroup.Header = t("settings.system");
         SystemTab.Header = t("settings.tab.system");
+        AboutTab.Header = t("settings.tab.about");
+        var version = Assembly.GetExecutingAssembly().GetName().Version;
+        var verText = version is not null ? $"{version.Major}.{version.Minor}.{version.Build}" : "1.0.0";
+        var meta = $"{string.Format(t("about.version"), verText)} · {t("about.tagline")}";
+        if (StartupService.IsAdministrator()) meta += $" · {t("about.admin")}";
+        AboutMetaText.Text = meta;
+        AboutDescText.Text = t("about.description");
+        AppearanceGroup.Header = t("about.appearance");
+        AboutLangLabel.Text = t("general.language");
+        AboutThemeLabel.Text = t("general.theme");
+        AboutThemeSystemBtn.Content = t("theme.system");
+        AboutThemeLightBtn.Content = t("theme.light");
+        AboutThemeDarkBtn.Content = t("theme.dark");
+        StatsBackupGroup.Header = t("about.statsbackup");
+        StatsResetButton.Content = t("about.stats.reset");
+        ExportBackupButton.Content = t("about.backup.export");
+        ImportBackupButton.Content = t("about.backup.import");
+        RefreshStatsDisplay();
+        RefreshAboutAppearanceButtons();
         MacroListLabel.Text = t("vi.macro");
         EditMacrosButton.Content = t("settings.tab.macro");
         ClipboardCheck.Content = t("vi.clipboard");
@@ -234,6 +259,10 @@ public partial class SettingsWindow : Window
             ? "Fix words when Space is pressed one key too early or late (e.g. truowc sddi → trước đi)."
             : "Tự sửa khi lỡ bấm Space sớm/muộn 1 phím (vd: truowc sddi → trước đi).";
         VimModeCheck.Content = t("vi.vimmode");
+        PhraseCheck.Content = t("vi.phrase");
+        AutoCharsetByFontCheck.Content = t("vi.autofont");
+        CustomKeymapButton.Content = t("vi.customkeymap");
+        PhraseEditorButton.Content = t("vi.phraseeditor");
         VimModeCheck.ToolTip = en
             ? "Pause Vietnamese transforms after Esc or Ctrl+[ in terminal apps until Insert mode (i/a/o...)."
             : "Tạm tắt bỏ dấu tiếng Việt sau khi bấm Esc hoặc Ctrl+[ trong Terminal cho tới khi vào lại Insert mode (i/a/o...).";
@@ -242,6 +271,7 @@ public partial class SettingsWindow : Window
         ReloadRimeButton.Content = t("zh.dict.reload");
         BeepCheck.Content = t("general.beep");
         NotifyCheck.Content = t("general.notify");
+        GameModeCheck.Content = t("general.gamemode");
         ShowOnStartupCheck.Content = t("general.showonstartup");
         HideBarCheck.Content = t("general.hidebar");
         EnableZhCheck.Content = t("general.enablezh");
@@ -255,7 +285,7 @@ public partial class SettingsWindow : Window
         AutoUpdateCheck.ToolTip = en ? "Silently download updates in the background on startup." : "Tự động kiểm tra và tải bản cập nhật mới ngầm khi khởi động.";
         BeepCheck.ToolTip = en ? "Play a short beep sound when switching input modes." : "Phát tiếng bíp nhỏ khi chuyển đổi giữa các chế độ gõ.";
         NotifyCheck.ToolTip = en ? "Show a notification when switching input modes." : "Hiện thông báo ngắn khi chuyển đổi chế độ gõ.";
-        DarkCheck.ToolTip = en ? "Switch between Dark and Light interface." : "Chuyển đổi giữa giao diện Tối và Sáng.";
+        ThemeBox.ToolTip = en ? "Follow Windows theme, Light, or Dark." : "Theo chủ đề Windows, Sáng, hoặc Tối.";
         AppAwareCheck.ToolTip = en ? "Remember and switch input mode automatically per application." : "Tự động nhớ và chuyển chế độ gõ riêng cho từng ứng dụng.";
         FreeMarkingCheck.ToolTip = en ? "Allow typing tone marks anywhere in the word (e.g. hoa + s -> hóa)." : "Cho phép bỏ dấu ở bất kỳ vị trí nào trong từ đang gõ.";
         ModernToneCheck.ToolTip = en ? "Place tone on the second vowel (oà, uý instead of òa, úy)." : "Đặt dấu thanh theo kiểu mới (oà, uý thay vì òa, úy).";
@@ -269,10 +299,14 @@ public partial class SettingsWindow : Window
         FeedbackButton.ToolTip = en ? "Report bugs or suggest features on GitHub." : "Gửi góp ý hoặc báo lỗi trực tiếp trên GitHub.";
         UpdateButton.ToolTip = en ? "Check for a newer version of TriKey." : "Kiểm tra phiên bản TriKey mới nhất.";
         HotkeyLabel.Text = t("wizard.hotkey");
+        ThemeLabel.Text = t("general.theme");
         LanguageLabel.Text = t("general.language");
         QuickHotkeyLabel.Text = t("settings.quickhotkey");
         SettingsHotkeyLabel.Text = t("settings.settingshotkey");
         ConvertHotkeyLabel.Text = t("settings.converthotkey");
+        QuickConvertHotkeyLabel.Text = t("settings.quickconverthotkey");
+        ConvertToViHotkeyLabel.Text = t("settings.converttovihotkey");
+        RemoteHotkeyLabel.Text = t("settings.remotehotkey");
         JumpHotkeysLabel.Text = t("settings.jumphotkeys");
         JumpEnLabel.Text = t("settings.jump.en");
         JumpViLabel.Text = t("settings.jump.vi");
@@ -283,7 +317,6 @@ public partial class SettingsWindow : Window
         StartupCheck.Content = t("general.startup");
         RunAsAdminCheck.Content = t("general.runasadmin");
         BypassUacCheck.Content = t("general.bypassuac");
-        DarkCheck.Content = t("general.darkmode");
         AppAwareCheck.Content = t("general.appaware");
         CharsetLabel.Text = t("vi.charset");
         MethodLabel.Text = t("vi.method");
@@ -582,6 +615,11 @@ public partial class SettingsWindow : Window
         BindCombo(CharsetBox, () => CharsetLabel.Text, () => c.Vi.Charset, v => c.Vi.Charset = v);
         BindCombo(MethodBox, () => MethodLabel.Text, () => c.Vi.InputMethod, v => c.Vi.InputMethod = v);
         BindCombo(HotkeyBox, () => HotkeyLabel.Text, () => c.Hotkey, v => c.Hotkey = v);
+        BindCombo(ThemeBox, () => ThemeLabel.Text, () => c.Theme, v =>
+        {
+            c.Theme = v;
+            RefreshAboutAppearanceButtons();
+        });
         BindCombo(LanguageBox, () => LanguageLabel.Text, () => c.Language, v =>
         {
             c.Language = v;
@@ -590,6 +628,9 @@ public partial class SettingsWindow : Window
         BindCombo(QuickHotkeyBox, () => QuickHotkeyLabel.Text, () => c.QuickToolsHotkey, v => c.QuickToolsHotkey = v);
         BindCombo(SettingsHotkeyBox, () => SettingsHotkeyLabel.Text, () => c.SettingsHotkey, v => c.SettingsHotkey = v);
         BindCombo(ConvertHotkeyBox, () => ConvertHotkeyLabel.Text, () => c.ConvertSelectionHotkey, v => c.ConvertSelectionHotkey = v);
+        BindCombo(QuickConvertHotkeyBox, () => QuickConvertHotkeyLabel.Text, () => c.QuickConvertHotkey, v => c.QuickConvertHotkey = v);
+        BindCombo(ConvertToViHotkeyBox, () => ConvertToViHotkeyLabel.Text, () => c.ConvertToViHotkey, v => c.ConvertToViHotkey = v);
+        BindCombo(RemoteHotkeyBox, () => RemoteHotkeyLabel.Text, () => c.RemoteShortcutHotkey, v => c.RemoteShortcutHotkey = v);
         BindCombo(JumpEnBox, () => JumpEnLabel.Text, () => c.JumpEnHotkey, v => c.JumpEnHotkey = v);
         BindCombo(JumpViBox, () => JumpViLabel.Text, () => c.JumpViHotkey, v => c.JumpViHotkey = v);
         BindCombo(JumpZhBox, () => JumpZhLabel.Text, () => c.JumpZhHotkey, v => c.JumpZhHotkey = v);
@@ -601,7 +642,7 @@ public partial class SettingsWindow : Window
         BindCheck(AutoUpdateCheck, () => (string)AutoUpdateCheck.Content, () => c.AutoUpdate = AutoUpdateCheck.IsChecked == true);
         BindCheck(BeepCheck, () => (string)BeepCheck.Content, () => c.BeepOnModeSwitch = BeepCheck.IsChecked == true);
         BindCheck(NotifyCheck, () => (string)NotifyCheck.Content, () => c.ShowModeNotification = NotifyCheck.IsChecked == true);
-        BindCheck(DarkCheck, () => (string)DarkCheck.Content, () => c.DarkMode = DarkCheck.IsChecked == true);
+        BindCheck(GameModeCheck, () => (string)GameModeCheck.Content, () => c.GameModeFullscreen = GameModeCheck.IsChecked == true);
         BindCheck(AppAwareCheck, () => (string)AppAwareCheck.Content, () => c.AppAwareMode = AppAwareCheck.IsChecked == true);
         BindCheck(FreeMarkingCheck, () => (string)FreeMarkingCheck.Content, () => c.Vi.FreeMarking = FreeMarkingCheck.IsChecked == true);
         BindCheck(ModernToneCheck, () => (string)ModernToneCheck.Content, () => c.Vi.ModernTone = ModernToneCheck.IsChecked == true);
@@ -620,6 +661,8 @@ public partial class SettingsWindow : Window
         BindCheck(TypoCheck, () => (string)TypoCheck.Content, () => c.Vi.TypoCorrection = TypoCheck.IsChecked == true);
         BindCheck(SpaceSlipCheck, () => (string)SpaceSlipCheck.Content, () => c.Vi.SpaceSlipCorrection = SpaceSlipCheck.IsChecked == true);
         BindCheck(VimModeCheck, () => (string)VimModeCheck.Content, () => c.Vi.VimMode = VimModeCheck.IsChecked == true);
+        BindCheck(PhraseCheck, () => (string)PhraseCheck.Content, () => c.Vi.PhraseCorrection = PhraseCheck.IsChecked == true);
+        BindCheck(AutoCharsetByFontCheck, () => (string)AutoCharsetByFontCheck.Content, () => c.Vi.AutoCharsetByFont = AutoCharsetByFontCheck.IsChecked == true);
         BindCheck(MacroCheck, () => (string)MacroCheck.Content, () => c.Vi.MacroEnabled = MacroCheck.IsChecked == true);
         BindCheck(MacroEnglishCheck, () => (string)MacroEnglishCheck.Content, () => c.Vi.MacroInEnglishMode = MacroEnglishCheck.IsChecked == true);
         BindCheck(TraditionalCheck, () => (string)TraditionalCheck.Content, () => c.Zh.Traditional = TraditionalCheck.IsChecked == true);
@@ -865,11 +908,11 @@ public partial class SettingsWindow : Window
                 return;
             }
             var notes = UpdateService.FormatReleaseNotes(release.ReleaseNotes, _ime.Config.Language);
-            var prompt = string.IsNullOrEmpty(notes)
-                ? $"{_ime.T("update.available")}: {release.Version}"
-                : $"{_ime.T("update.available")}: {release.Version}\n\n{notes}";
-            if (MessageBox.Show(this, prompt, "TriKey",
-                    MessageBoxButton.OKCancel) != MessageBoxResult.OK || _closed) return;
+            var dialog = new WhatsNewWindow(release.Version.ToString(3), notes, _ime.Config.Language, isUpdatePrompt: true)
+            {
+                Owner = this,
+            };
+            if (dialog.ShowDialog() != true || _closed) return;
 
             var processPath = Compat.GetProcessPath();
             if (string.IsNullOrEmpty(processPath)
@@ -907,6 +950,116 @@ public partial class SettingsWindow : Window
             if (_updateCts == cts) _updateCts = null;
             cts.Dispose();
             if (!_closed) UpdateButton.IsEnabled = true;
+        }
+    }
+
+    private void OnCustomKeymap(object sender, RoutedEventArgs e)
+    {
+        var dlg = new CustomKeymapWindow(_ime.Config.Vi.CustomKeymap, _ime.Config.Language) { Owner = this };
+        if (dlg.ShowDialog() == true)
+        {
+            _ime.SaveConfig();
+            ShowSavedToast(_ime.T("vi.customkeymap"), null);
+        }
+    }
+
+    private void OnPhraseEditor(object sender, RoutedEventArgs e)
+    {
+        var dlg = new PhraseEditorWindow(_ime.PhraseCorrector, _ime.Config.Language) { Owner = this };
+        dlg.ShowDialog();
+    }
+
+    private void RefreshStatsDisplay()
+    {
+        if (AboutStatsText is null) return;
+        var s = _ime.Stats.Snapshot();
+        var total = s.WordsVi + s.WordsZh + s.WordsEn;
+        AboutStatsText.Text = string.Format(_ime.T("about.stats.format"),
+            total, s.WordsVi, s.WordsZh, s.WordsEn, s.Corrections, s.PeakWpm);
+    }
+
+    private void OnResetStats(object sender, RoutedEventArgs e)
+    {
+        _ime.Stats.Reset();
+        RefreshStatsDisplay();
+    }
+
+    private void OnExportBackup(object sender, RoutedEventArgs e)
+    {
+        _ime.SaveConfig();
+        var dlg = new Microsoft.Win32.SaveFileDialog
+        {
+            Filter = "Zip archive (*.zip)|*.zip",
+            FileName = $"TriKey-backup-{DateTime.Now:yyyyMMdd}.zip",
+        };
+        if (dlg.ShowDialog(this) != true) return;
+        int count = BackupService.ExportBackup(dlg.FileName);
+        MessageBox.Show(this, string.Format(_ime.T("about.backup.exported"), count), "TriKey");
+    }
+
+    private void OnImportBackup(object sender, RoutedEventArgs e)
+    {
+        var dlg = new Microsoft.Win32.OpenFileDialog
+        {
+            Filter = "Zip archive (*.zip)|*.zip",
+        };
+        if (dlg.ShowDialog(this) != true) return;
+        try
+        {
+            int count = BackupService.ImportBackup(dlg.FileName);
+            _ime.ReloadAfterBackupImport();
+            MessageBox.Show(this, string.Format(_ime.T("about.backup.imported"), count), "TriKey");
+            Close();
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, ex.Message, "TriKey");
+        }
+    }
+
+    private void OnAboutLangClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: string lang } && !string.Equals(LanguageBox.SelectedItem as string, lang, StringComparison.Ordinal))
+            LanguageBox.SelectedItem = lang;
+    }
+
+    private void OnAboutThemeClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: string raw } && Enum.TryParse<AppThemeMode>(raw, out var mode)
+            && ThemeBox.SelectedItem as AppThemeMode? != mode)
+        {
+            ThemeBox.SelectedItem = mode;
+        }
+    }
+
+    private void RefreshAboutAppearanceButtons()
+    {
+        if (AboutLangViBtn is null) return;
+        var lang = _ime.Config.Language;
+        StyleSegmentButton(AboutLangViBtn, !string.Equals(lang, "en", StringComparison.OrdinalIgnoreCase));
+        StyleSegmentButton(AboutLangEnBtn, string.Equals(lang, "en", StringComparison.OrdinalIgnoreCase));
+
+        var theme = _ime.Config.Theme;
+        StyleSegmentButton(AboutThemeSystemBtn, theme == AppThemeMode.System);
+        StyleSegmentButton(AboutThemeLightBtn, theme == AppThemeMode.Light);
+        StyleSegmentButton(AboutThemeDarkBtn, theme == AppThemeMode.Dark);
+    }
+
+    private static void StyleSegmentButton(Button button, bool active)
+    {
+        if (active)
+        {
+            button.SetResourceReference(BackgroundProperty, "SecondaryAccentBrush");
+            button.Foreground = System.Windows.Media.Brushes.White;
+            button.BorderThickness = new Thickness(0);
+            button.FontWeight = FontWeights.SemiBold;
+        }
+        else
+        {
+            button.SetResourceReference(BackgroundProperty, "ElevatedBrush");
+            button.SetResourceReference(ForegroundProperty, "TextBrush");
+            button.BorderThickness = new Thickness(1);
+            button.FontWeight = FontWeights.Normal;
         }
     }
 }

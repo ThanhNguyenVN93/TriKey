@@ -115,7 +115,9 @@
                                 <CheckBox x:Name="AutoUpdateCheck"/>
                                 <CheckBox x:Name="BeepCheck"/>
                                 <CheckBox x:Name="NotifyCheck"/>
-                                <CheckBox x:Name="DarkCheck"/>
+                                <CheckBox x:Name="GameModeCheck"/>
+                                <TextBlock x:Name="ThemeLabel" Margin="0,6,0,0"/>
+                                <ComboBox x:Name="ThemeBox" Margin="0,2,0,0"/>
                                 <TextBlock x:Name="LanguageLabel" Margin="0,6,0,0"/>
                                 <ComboBox x:Name="LanguageBox" Margin="0,2,0,0"/>
                                 <TextBlock x:Name="QuickHotkeyLabel" Margin="0,6,0,0"/>
@@ -124,6 +126,12 @@
                                 <ComboBox x:Name="SettingsHotkeyBox" Margin="0,2,0,0"/>
                                 <TextBlock x:Name="ConvertHotkeyLabel" Margin="0,6,0,0"/>
                                 <ComboBox x:Name="ConvertHotkeyBox" Margin="0,2,0,0"/>
+                                <TextBlock x:Name="QuickConvertHotkeyLabel" Margin="0,6,0,0"/>
+                                <ComboBox x:Name="QuickConvertHotkeyBox" Margin="0,2,0,0"/>
+                                <TextBlock x:Name="ConvertToViHotkeyLabel" Margin="0,6,0,0"/>
+                                <ComboBox x:Name="ConvertToViHotkeyBox" Margin="0,2,0,0"/>
+                                <TextBlock x:Name="RemoteHotkeyLabel" Margin="0,6,0,0"/>
+                                <ComboBox x:Name="RemoteHotkeyBox" Margin="0,2,0,0"/>
                                 <TextBlock x:Name="JumpHotkeysLabel" Margin="0,10,0,0" FontWeight="SemiBold"/>
                                 <TextBlock x:Name="JumpEnLabel" Margin="0,6,0,0"/>
                                 <ComboBox x:Name="JumpEnBox" Margin="0,2,0,0"/>
@@ -158,6 +166,12 @@
                                 <CheckBox x:Name="TypoCheck"/>
                                 <CheckBox x:Name="SpaceSlipCheck"/>
                                 <CheckBox x:Name="VimModeCheck"/>
+                                <CheckBox x:Name="PhraseCheck"/>
+                                <CheckBox x:Name="AutoCharsetByFontCheck"/>
+                                <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
+                                    <Button x:Name="CustomKeymapButton" Margin="0,0,6,0" Click="OnCustomKeymap"/>
+                                    <Button x:Name="PhraseEditorButton" Margin="0" Click="OnPhraseEditor"/>
+                                </StackPanel>
                             </StackPanel>
                         </GroupBox>
                         <GroupBox x:Name="MacroGroup" Foreground="{DynamicResource TextBrush}">
@@ -219,6 +233,68 @@
                             <TextBox x:Name="WordBox" Width="150" ToolTip="汉字"/>
                             <TextBox x:Name="PinyinBox" ToolTip="pinyin"/>
                         </DockPanel>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+            <TabItem x:Name="AboutTab">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel Margin="12">
+                        <Border Background="{DynamicResource ElevatedBrush}"
+                                BorderBrush="{DynamicResource BorderBrush}"
+                                BorderThickness="1" CornerRadius="8" Padding="14,12" Margin="0,0,0,10">
+                            <StackPanel>
+                                <DockPanel>
+                                    <Image Source="pack://application:,,,/TriKey;component/Assets/trikey.ico"
+                                           Width="48" Height="48" DockPanel.Dock="Left" Margin="0,0,14,0"
+                                           RenderOptions.BitmapScalingMode="HighQuality"/>
+                                    <StackPanel VerticalAlignment="Center">
+                                        <TextBlock Text="TriKey" FontSize="20" FontWeight="Bold"/>
+                                        <TextBlock x:Name="AboutMetaText" Foreground="{DynamicResource SubTextBrush}" FontSize="12" Margin="0,2,0,0"/>
+                                    </StackPanel>
+                                </DockPanel>
+                                <TextBlock x:Name="AboutDescText" Foreground="{DynamicResource SubTextBrush}"
+                                           FontSize="12" TextWrapping="Wrap" Margin="0,12,0,0"/>
+                            </StackPanel>
+                        </Border>
+
+                        <GroupBox x:Name="AppearanceGroup" Foreground="{DynamicResource TextBrush}">
+                            <Grid Margin="6,4">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="110"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                </Grid.RowDefinitions>
+                                <TextBlock x:Name="AboutLangLabel" VerticalAlignment="Center" Margin="0,4"/>
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" Margin="0,4">
+                                    <Button x:Name="AboutLangViBtn" Content="Tiếng Việt" Margin="0,0,6,0" Padding="14,6" Click="OnAboutLangClick" Tag="vi"/>
+                                    <Button x:Name="AboutLangEnBtn" Content="English" Margin="0" Padding="14,6" Click="OnAboutLangClick" Tag="en"/>
+                                </StackPanel>
+
+                                <TextBlock x:Name="AboutThemeLabel" Grid.Row="1" VerticalAlignment="Center" Margin="0,8,0,4"/>
+                                <StackPanel Grid.Row="1" Grid.Column="1" Orientation="Horizontal" Margin="0,8,0,4">
+                                    <Button x:Name="AboutThemeSystemBtn" Margin="0,0,6,0" Padding="14,6" Click="OnAboutThemeClick" Tag="System"/>
+                                    <Button x:Name="AboutThemeLightBtn" Margin="0,0,6,0" Padding="14,6" Click="OnAboutThemeClick" Tag="Light"/>
+                                    <Button x:Name="AboutThemeDarkBtn" Margin="0" Padding="14,6" Click="OnAboutThemeClick" Tag="Dark"/>
+                                </StackPanel>
+                            </Grid>
+                        </GroupBox>
+
+                        <GroupBox x:Name="StatsBackupGroup" Foreground="{DynamicResource TextBrush}">
+                            <StackPanel Margin="6,4">
+                                <DockPanel Margin="0,2,0,8">
+                                    <Button x:Name="StatsResetButton" DockPanel.Dock="Right" Padding="10,4" Click="OnResetStats"/>
+                                    <TextBlock x:Name="AboutStatsText" VerticalAlignment="Center" TextWrapping="Wrap"
+                                               Foreground="{DynamicResource SubTextBrush}" FontSize="12"/>
+                                </DockPanel>
+                                <StackPanel Orientation="Horizontal">
+                                    <Button x:Name="ExportBackupButton" Margin="0,0,8,0" Padding="12,6" Click="OnExportBackup"/>
+                                    <Button x:Name="ImportBackupButton" Margin="0" Padding="12,6" Click="OnImportBackup"/>
+                                </StackPanel>
+                            </StackPanel>
+                        </GroupBox>
                     </StackPanel>
                 </ScrollViewer>
             </TabItem>

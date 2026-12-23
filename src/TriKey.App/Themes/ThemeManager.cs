@@ -1,11 +1,39 @@
 using System.Windows;
 using System.Windows.Media;
+using Microsoft.Win32;
+using TriKey.Core;
 
 namespace TriKey.App.Themes;
 
 public static class ThemeManager
 {
     private static ResourceDictionary? _current;
+
+    public static bool IsWindowsDarkMode()
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+            if (key?.GetValue("AppsUseLightTheme") is int v)
+                return v == 0;
+        }
+        catch
+        {
+            // Fallback to dark if registry is inaccessible.
+        }
+        return true;
+    }
+
+    public static void Apply(AppThemeMode mode)
+    {
+        bool dark = mode switch
+        {
+            AppThemeMode.Light => false,
+            AppThemeMode.Dark => true,
+            _ => IsWindowsDarkMode()
+        };
+        Apply(dark);
+    }
 
     public static void Apply(bool dark)
     {

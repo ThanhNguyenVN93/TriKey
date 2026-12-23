@@ -1,0 +1,16 @@
+<Window x:Class="TriKey.App.Windows.RemoteShortcutWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Width="380" SizeToContent="Height" WindowStyle="ToolWindow" ResizeMode="NoResize"
+        WindowStartupLocation="CenterScreen" Topmost="True"
+        Icon="pack://application:,,,/TriKey;component/Assets/trikey.ico"
+        Background="{DynamicResource BackgroundBrush}" Foreground="{DynamicResource TextBrush}">
+    <StackPanel Margin="12">
+        <TextBlock x:Name="TitleHint" FontSize="12" Foreground="{DynamicResource SubTextBrush}" Margin="0,0,0,6"/>
+        <TextBox x:Name="CodeBox" Padding="8,6" FontSize="14" TextChanged="OnCodeChanged" PreviewKeyDown="OnCodeKeyDown"/>
+        <ListBox x:Name="SuggestList" Margin="0,6,0,0" MaxHeight="140"
+                 MouseDoubleClick="OnSuggestDoubleClick" Visibility="Collapsed"/>
+        <TextBlock x:Name="PreviewText" Margin="0,6,0,0" FontSize="12" TextWrapping="Wrap"
+                   Foreground="{DynamicResource SubTextBrush}" MaxHeight="60"/>
+    </StackPanel>
+</Window>

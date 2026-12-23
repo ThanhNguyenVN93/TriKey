@@ -429,4 +429,293 @@ public static class TextConverter
         }
         return SafeNormalize(text, NormalizationForm.FormC);
     }
+
+    private static readonly HashSet<string> RtfIgnoredDestinations = new(StringComparer.Ordinal)
+    {
+        "fonttbl", "colortbl", "stylesheet", "info", "pict", "object", "datafield",
+        "fldinst", "header", "footer", "headerl", "headerr", "headerf",
+        "footerl", "footerr", "footerf", "xe", "tc", "rxe", "bkmkstart", "bkmkend",
+        "listtable", "listoverridetable", "revtbl", "rsidtbl", "generator", "xmlnstbl",
+    };
+
+    /// <summary>
+    /// Converts legacy Vietnamese text runs (TCVN3 / VNI Windows) inside an RTF document to Unicode
+    /// while preserving all RTF formatting, groups, and control words.
+    /// </summary>
+    public static string ConvertLegacyRtfToUnicode(string rtf)
+    {
+        if (string.IsNullOrEmpty(rtf) || !rtf.TrimStart().StartsWith(@"{\rtf", StringComparison.Ordinal))
+            return rtf;
+
+        var output = new StringBuilder(rtf.Length);
+        var runRaw = new StringBuilder();
+        var runText = new StringBuilder();
+        var groupStack = new Stack<(int Uc, bool Ignored)>();
+        int currentUc = 1;
+        bool currentIgnored = false;
+        bool anyConverted = false;
+
+        void FlushRun()
+        {
+            if (runRaw.Length == 0) return;
+            var plain = runText.ToString();
+            var converted = ConvertLegacyToUnicode(plain);
+            if (!string.Equals(converted, plain, StringComparison.Ordinal))
+            {
+                anyConverted = true;
+                var skip = new string('?', Math.Max(currentUc, 0));
+                foreach (var ch in converted)
+                {
+                    if (ch == '\\' || ch == '{' || ch == '}')
+                    {
+                        output.Append('\\').Append(ch);
+                    }
+                    else if (ch <= 0x7F)
+                    {
+                        output.Append(ch);
+                    }
+                    else
+                    {
+                        output.Append("\\u").Append((short)ch).Append(skip);
+                    }
+                }
+            }
+            else
+            {
+                output.Append(runRaw);
+            }
+            runRaw.Clear();
+            runText.Clear();
+        }
+
+        int i = 0;
+        while (i < rtf.Length)
+        {
+            char c = rtf[i];
+            if (c == '{')
+            {
+                FlushRun();
+                groupStack.Push((currentUc, currentIgnored));
+                output.Append(c);
+                i++;
+                // Check for ignorable destination {\* ...}
+                if (i + 1 < rtf.Length && rtf[i] == '\\' && rtf[i + 1] == '*')
+                {
+                    currentIgnored = true;
+                }
+                continue;
+            }
+            if (c == '}')
+            {
+                FlushRun();
+                if (groupStack.Count > 0)
+                    (currentUc, currentIgnored) = groupStack.Pop();
+                output.Append(c);
+                i++;
+                continue;
+            }
+            if (c == '\r' || c == '\n')
+            {
+                if (runRaw.Length > 0) runRaw.Append(c);
+                else output.Append(c);
+                i++;
+                continue;
+            }
+            if (c == '\\')
+            {
+                if (i + 1 >= rtf.Length)
+                {
+                    FlushRun();
+                    output.Append(c);
+                    i++;
+                    continue;
+                }
+                char next = rtf[i + 1];
+                // Hex escape \'xx (part of text run when not in ignored destination)
+                if (next == '\'' && i + 3 < rtf.Length && !currentIgnored
+                    && Uri.IsHexDigit(rtf[i + 2]) && Uri.IsHexDigit(rtf[i + 3]))
+                {
+                    var b = (char)Convert.ToByte(rtf.Substring(i + 2, 2), 16);
+                    runRaw.Append(rtf, i, 4);
+                    runText.Append(b);
+                    i += 4;
+                    continue;
+                }
+                // Escaped literal characters \\ \{ \}
+                if (next is '\\' or '{' or '}' or '~' or '-' or '_')
+                {
+                    if (!currentIgnored && next is '\\' or '{' or '}')
+                    {
+                        runRaw.Append(rtf, i, 2);
+                        runText.Append(next);
+                    }
+                    else
+                    {
+                        FlushRun();
+                        output.Append(rtf, i, 2);
+                    }
+                    i += 2;
+                    continue;
+                }
+                // Control symbol like \*
+                if (!char.IsLetter(next))
+                {
+                    FlushRun();
+                    output.Append(rtf, i, 2);
+                    i += 2;
+                    continue;
+                }
+
+                // Control word: \word[param][space]
+                int start = i;
+                i++; // skip '\'
+                int wordStart = i;
+                while (i < rtf.Length && char.IsLetter(rtf[i])) i++;
+                string word = rtf.Substring(wordStart, i - wordStart);
+
+                int paramStart = i;
+                if (i < rtf.Length && (rtf[i] == '-' || char.IsDigit(rtf[i])))
+                {
+                    if (rtf[i] == '-') i++;
+                    while (i < rtf.Length && char.IsDigit(rtf[i])) i++;
+                }
+                string paramStr = rtf.Substring(paramStart, i - paramStart);
+                if (i < rtf.Length && rtf[i] == ' ') i++;
+
+                if (word == "uc" && int.TryParse(paramStr, out int ucVal) && ucVal >= 0)
+                    currentUc = ucVal;
+                else if (RtfIgnoredDestinations.Contains(word))
+                    currentIgnored = true;
+
+                FlushRun();
+                output.Append(rtf, start, i - start);
+
+                // If \uN, skip N fallback characters following it
+                if (word == "u" && currentUc > 0)
+                {
+                    int skipped = 0;
+                    while (skipped < currentUc && i < rtf.Length && rtf[i] != '{' && rtf[i] != '}')
+                    {
+                        if (rtf[i] == '\\' && i + 3 < rtf.Length && rtf[i + 1] == '\'')
+                        {
+                            output.Append(rtf, i, 4);
+                            i += 4;
+                        }
+                        else
+                        {
+                            output.Append(rtf[i]);
+                            i++;
+                        }
+                        skipped++;
+                    }
+                }
+                continue;
+            }
+
+            // Normal character
+            if (!currentIgnored)
+            {
+                runRaw.Append(c);
+                runText.Append(c);
+            }
+            else
+            {
+                output.Append(c);
+            }
+            i++;
+        }
+
+        FlushRun();
+        if (!anyConverted) return rtf;
+
+        // Replace common legacy Vietnamese font names in \fonttbl so Word renders Unicode cleanly.
+        var result = output.ToString();
+        result = System.Text.RegularExpressions.Regex.Replace(
+            result,
+            @"(\{\\f\d+[^}]*?)(?:\.Vn[A-Za-z0-9\- ]*|VNI-[A-Za-z0-9\- ]*)(;)",
+            "$1Times New Roman$2",
+            System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+        return result;
+    }
+
+    /// <summary>
+    /// Replays raw English-mode keystrokes (e.g. "Tooi ddang gox tieengs Vieejt.") through
+    /// <see cref="VietnameseEngine"/> to restore Vietnamese diacritics across a full sentence or selection.
+    /// </summary>
+    public static string RestoreVietnameseFromRaw(string raw, ViSettings? settings = null)
+    {
+        if (string.IsNullOrEmpty(raw)) return raw;
+        var baseSettings = settings ?? new ViSettings();
+        var probe = new ViSettings
+        {
+            InputMethod = baseSettings.InputMethod == ViInputMethod.VIQR ? ViInputMethod.Telex : baseSettings.InputMethod,
+            Charset = ViCharset.Unicode,
+            FreeMarking = baseSettings.FreeMarking,
+            ModernTone = baseSettings.ModernTone,
+            SpellCheck = baseSettings.SpellCheck,
+            AutoRestore = baseSettings.AutoRestore,
+            AllowFJWZ = baseSettings.AllowFJWZ,
+            QuickTelex = baseSettings.QuickTelex,
+            Teencode = baseSettings.Teencode,
+            CustomKeymap = baseSettings.CustomKeymap,
+        };
+
+        var engine = new VietnameseEngine(probe);
+        var outBuf = new StringBuilder(raw.Length);
+        var wordBuf = new StringBuilder();
+
+        void FlushWord(char? delimiter)
+        {
+            if (wordBuf.Length == 0)
+            {
+                if (delimiter.HasValue) outBuf.Append(delimiter.Value);
+                return;
+            }
+            engine.Reset();
+            var shown = new StringBuilder();
+            for (int k = 0; k < wordBuf.Length; k++)
+            {
+                char ch = wordBuf[k];
+                var res = engine.ProcessKey(new KeyEvent(0, ch));
+                ApplyDiffToBuffer(shown, res, ch);
+            }
+            if (delimiter.HasValue)
+            {
+                var res = engine.ProcessKey(new KeyEvent(0, delimiter.Value));
+                ApplyDiffToBuffer(shown, res, delimiter.Value);
+            }
+            outBuf.Append(shown);
+            wordBuf.Clear();
+        }
+
+        bool IsTokenChar(char ch) =>
+            (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z')
+            || (probe.InputMethod == ViInputMethod.VNI && ch is >= '0' and <= '9' && wordBuf.Length > 0);
+
+        foreach (char ch in raw)
+        {
+            if (IsTokenChar(ch))
+                wordBuf.Append(ch);
+            else
+                FlushWord(ch);
+        }
+        FlushWord(null);
+        return outBuf.ToString();
+    }
+
+    private static void ApplyDiffToBuffer(StringBuilder buf, EngineResult res, char fallback)
+    {
+        if (!res.Handled)
+        {
+            buf.Append(fallback);
+            return;
+        }
+        if (res.BackspaceCount > 0)
+        {
+            int remove = Math.Min(res.BackspaceCount, buf.Length);
+            buf.Remove(buf.Length - remove, remove);
+        }
+        if (!string.IsNullOrEmpty(res.CommitText))
+            buf.Append(res.CommitText);
+    }
 }

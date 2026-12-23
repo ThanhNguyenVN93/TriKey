@@ -66,7 +66,8 @@ public partial class App : Application
                 try { _ime.SetStartWithWindows(true, true, true); }
                 catch { /* Best-effort sync of scheduled task after elevation. */ }
             }
-            ThemeManager.Apply(_ime.Config.DarkMode);
+            ThemeManager.Apply(_ime.Config.Theme);
+            Microsoft.Win32.SystemEvents.UserPreferenceChanged += OnSystemUserPreferenceChanged;
             _candidates = new CandidateWindow(_ime);
             _bar = new FloatingBarWindow(_ime, ShowQuickTools, ShowSettings);
             CreateTray();
@@ -78,6 +79,7 @@ public partial class App : Application
             _ime.Start();
             if (_ime.Config.ShowSettingsOnStartup) ShowSettings();
             if (!_ime.Config.WizardCompleted) ShowWizard();
+            ShowPendingWhatsNewIfAny();
             if (!_ime.Config.ShowSettingsOnStartup && _ime.Config.WizardCompleted)
                 ImeController.TrimMemory();
             if (_ime.Config.AutoUpdate)
@@ -106,7 +108,23 @@ public partial class App : Application
         return false;
     }
 
-    private static async Task CheckSilentUpdateAsync()
+    private void ShowPendingWhatsNewIfAny()
+    {
+        if (_ime is null || string.IsNullOrWhiteSpace(_ime.Config.PendingWhatsNewVersion)) return;
+        var pendingVer = UpdateService.ParseVersion(_ime.Config.PendingWhatsNewVersion);
+        var currentVer = System.Reflection.Assembly.GetExecutingAssembly().GetName().Version;
+        if (pendingVer is null || (currentVer is not null && UpdateService.IsNewer(pendingVer, currentVer)))
+            return;
+
+        var notes = UpdateService.FormatReleaseNotes(_ime.Config.PendingWhatsNewNotes, _ime.Config.Language);
+        var versionText = pendingVer.ToString(3);
+        _ime.Config.PendingWhatsNewVersion = null;
+        _ime.Config.PendingWhatsNewNotes = null;
+        _ime.SaveConfig();
+        new WhatsNewWindow(versionText, notes, _ime.Config.Language, isUpdatePrompt: false).Show();
+    }
+
+    private async Task CheckSilentUpdateAsync()
     {
         string? staging = null;
         try
@@ -138,6 +156,15 @@ public partial class App : Application
             staging = Path.Combine(Path.GetTempPath(), "TriKey-update-" + Guid.NewGuid().ToString("N"));
             var staged = await service.DownloadAsync(release, staging, cts.Token);
             UpdateService.ApplyStagedUpdate(staged, processPath!);
+            if (_ime is not null)
+            {
+                await Dispatcher.InvokeAsync(() =>
+                {
+                    _ime.Config.PendingWhatsNewVersion = release.Version.ToString(3);
+                    _ime.Config.PendingWhatsNewNotes = release.ReleaseNotes;
+                    _ime.SaveConfig();
+                });
+            }
         }
         catch
         {
@@ -408,7 +435,7 @@ public partial class App : Application
 
     private void OnConfigChanged()
     {
-        ThemeManager.Apply(_ime!.Config.DarkMode);
+        ThemeManager.Apply(_ime!.Config.Theme);
         if (!_ime.Config.EnableChinese && _ime.Router.CurrentMode == InputMode.ZH)
             _ime.Router.SetMode(InputMode.VI);
         if (_ime.Config.HideFloatingBar) _bar?.Hide();
@@ -467,8 +494,16 @@ public partial class App : Application
         _wizard.Activate();
     }
 
+    private void OnSystemUserPreferenceChanged(object sender, Microsoft.Win32.UserPreferenceChangedEventArgs e)
+    {
+        if (e.Category != Microsoft.Win32.UserPreferenceCategory.General || _ime is null) return;
+        if (_ime.Config.Theme != AppThemeMode.System) return;
+        Dispatcher.BeginInvoke(() => ThemeManager.Apply(AppThemeMode.System));
+    }
+
     protected override void OnExit(ExitEventArgs e)
     {
+        Microsoft.Win32.SystemEvents.UserPreferenceChanged -= OnSystemUserPreferenceChanged;
         _notifyTimer?.Stop();
         _osd?.Close();
         _osd = null;

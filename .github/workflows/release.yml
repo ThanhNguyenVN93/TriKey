@@ -33,12 +33,12 @@ jobs:
           $assets = Join-Path $PWD "release-assets"
           New-Item -ItemType Directory -Force -Path $assets | Out-Null
 
-          powershell -ExecutionPolicy Bypass -File scripts/package.ps1 -Version $version -Runtime win-x64
+          powershell -ExecutionPolicy Bypass -File scripts/package.ps1 -Version $version -Runtime win-x64 -SelfContained
           if ($LASTEXITCODE -ne 0) { throw "package.ps1 (win-x64) failed." }
           Copy-Item "dist\TriKey-v$version-win-x64.zip" $assets -Force
           $sums = @(Get-Content "dist\SHA256SUMS.txt")
 
-          powershell -ExecutionPolicy Bypass -File scripts/package.ps1 -Version $version -Runtime win-x86
+          powershell -ExecutionPolicy Bypass -File scripts/package.ps1 -Version $version -Runtime win-x86 -SelfContained
           if ($LASTEXITCODE -ne 0) { throw "package.ps1 (win-x86) failed." }
           Copy-Item "dist\TriKey-v$version-win-x86.zip" $assets -Force
           $sums += Get-Content "dist\SHA256SUMS.txt"

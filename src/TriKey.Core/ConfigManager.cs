@@ -4,6 +4,26 @@ using System.Text.Json.Serialization;
 
 namespace TriKey.Core;
 
+public static class AppDataPaths
+{
+    public static bool IsPortable(string? baseDir = null)
+    {
+        var dir = baseDir ?? AppContext.BaseDirectory;
+        return File.Exists(Path.Combine(dir, "portable.flag"))
+            || File.Exists(Path.Combine(dir, "config.json"));
+    }
+
+    public static string GetDataDirectory(string? baseDir = null)
+    {
+        var dir = baseDir ?? AppContext.BaseDirectory;
+        if (IsPortable(dir)) return dir;
+        return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "TriKey");
+    }
+
+    public static string GetPath(string fileName, string? baseDir = null) =>
+        Path.Combine(GetDataDirectory(baseDir), fileName);
+}
+
 public sealed class ConfigManager
 {
     private static readonly JsonSerializerOptions Json = new()
@@ -14,8 +34,7 @@ public sealed class ConfigManager
     };
 
     public ConfigManager(string? path = null) =>
-        ConfigPath = path ?? Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "TriKey", "config.json");
+        ConfigPath = path ?? AppDataPaths.GetPath("config.json");
 
     public string ConfigPath { get; }
 
@@ -38,6 +57,9 @@ public sealed class ConfigManager
             config.QuickToolsHotkey ??= "Ctrl+.";
             config.SettingsHotkey ??= "Ctrl+Alt+S";
             config.ConvertSelectionHotkey ??= "Ctrl+Shift+F9";
+            config.QuickConvertHotkey ??= "Ctrl+Shift+F10";
+            config.ConvertToViHotkey ??= "Alt+Shift+Z";
+            config.RemoteShortcutHotkey ??= "Ctrl+Shift+M";
             config.JumpEnHotkey ??= "Off";
             config.JumpViHotkey ??= "Off";
             config.JumpZhHotkey ??= "Off";

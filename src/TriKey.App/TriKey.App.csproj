@@ -10,7 +10,7 @@
     <RootNamespace>TriKey.App</RootNamespace>
     <AssemblyName>TriKey</AssemblyName>
     <Product>TriKey</Product>
-    <Version>1.0.0</Version>
+    <Version>1.3.0</Version>
     <Authors>ThanhNguyenVN93</Authors>
     <Company>ThanhNguyenVN93</Company>
     <Copyright>ThanhNguyenVN93 © 2026</Copyright>
@@ -18,7 +18,7 @@
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <ApplicationIcon>Assets\trikey.ico</ApplicationIcon>
     <!-- "owner/repository" on GitHub used by "Check for updates"; empty disables it. -->
-    <UpdateRepository>ThanhNguyenVN93/frm_trikey</UpdateRepository>
+    <UpdateRepository>ThanhNguyenVN93/TriKey</UpdateRepository>
   </PropertyGroup>
   <ItemGroup>
     <Resource Include="Assets\trikey.ico" />

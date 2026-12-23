@@ -655,6 +655,127 @@ string SimulateTyping(IEngine engine, string keys)
         "TextConverter.ConvertLegacy_TCVN3");
     Assert(TextConverter.ConvertLegacyToUnicode("Tiếng Việt") == "Tiếng Việt", "TextConverter.ConvertLegacy_Unicode");
 
+    var vniRtf = @"{\rtf1\ansi{\fonttbl{\f0\fswiss VNI-Times;}}\f0\b Vie\'e4t Nam\b0}";
+    var vniRtfOut = TextConverter.ConvertLegacyRtfToUnicode(vniRtf);
+    Assert(vniRtfOut.Contains(@"\b Vi\u7879?t Nam\b0") && vniRtfOut.Contains("Times New Roman"), "TextConverter.ConvertLegacyRtf_VNI");
+
+    var tcvnRtf = @"{\rtf1\ansi{\fonttbl{\f0\fswiss .VnTime;}}\f0\i Ti\'d5ng Vi\'d6t\i0}";
+    var tcvnRtfOut = TextConverter.ConvertLegacyRtfToUnicode(tcvnRtf);
+    Assert(tcvnRtfOut.Contains(@"\i Ti\u7871?ng Vi\u7879?t\i0") && tcvnRtfOut.Contains("Times New Roman"), "TextConverter.ConvertLegacyRtf_TCVN3");
+
+    var uniRtf = @"{\rtf1\ansi{\fonttbl{\f0\fswiss Segoe UI;}}\f0\b Ti\u7871?ng Vi\u7879?t\b0}";
+    Assert(TextConverter.ConvertLegacyRtfToUnicode(uniRtf) == uniRtf, "TextConverter.ConvertLegacyRtf_UnicodeUnchanged");
+
+    // Portable Mode detection
+    var portableDir = Path.Combine(Path.GetTempPath(), "TriKeyPortableTest_" + Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(portableDir);
+    try
+    {
+        Assert(!AppDataPaths.IsPortable(portableDir), "Portable.FalseWithoutFlag");
+        File.WriteAllText(Path.Combine(portableDir, "portable.flag"), "");
+        Assert(AppDataPaths.IsPortable(portableDir) && AppDataPaths.GetDataDirectory(portableDir) == portableDir, "Portable.TrueWithFlag");
+    }
+    finally
+    {
+        Directory.Delete(portableDir, true);
+    }
+
+    // PhraseCorrector 2-4 word correction + case preservation
+    var pc = new PhraseCorrector(Path.Combine(Path.GetTempPath(), "nonexistent_phrases_" + Guid.NewGuid().ToString("N") + ".txt"));
+    Assert(pc.OnWordCommitted("sắp") is null && pc.OnWordCommitted("sếp") is { BackspaceCount: 7, Replacement: "sắp xếp" },
+        "PhraseCorrector.Lowercase");
+    pc.Reset();
+    Assert(pc.OnWordCommitted("Sắp") is null && pc.OnWordCommitted("sếp") is { Replacement: "Sắp xếp" },
+        "PhraseCorrector.TitleCase");
+    pc.Reset();
+    Assert(pc.OnWordCommitted("VÔ") is null && pc.OnWordCommitted("HÌNH") is null
+        && pc.OnWordCommitted("CHUNG") is { Replacement: "VÔ HÌNH TRUNG" },
+        "PhraseCorrector.AllCaps3Words");
+
+    // Custom Keymap
+    var customSettings = new ViSettings
+    {
+        InputMethod = ViInputMethod.Custom,
+        CustomKeymap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["acute"] = "q",
+            ["grave"] = "f",
+            ["hook"] = "r",
+            ["tilde"] = "x",
+            ["dot"] = "j",
+            ["remove"] = "z",
+            ["hat"] = "^",
+            ["horn"] = "w",
+            ["breve"] = "w",
+            ["bar"] = "d",
+        },
+    };
+    Assert(SimulateTyping(new VietnameseEngine(customSettings), "ddo^q ") == "đố ", "VI.CustomKeymap");
+
+    // Restore Vietnamese sentence from raw keystrokes (E -> V)
+    var restoredSentence = TextConverter.RestoreVietnameseFromRaw("Tooi ddang gox tieengs Vieejt, hello email.");
+    Assert(restoredSentence == "Tôi đang gõ tiếng Việt, hello email.", $"TextConverter.RestoreSentence (got: '{restoredSentence}')");
+
+    // PhraseCorrector persistence (SaveCustomRules / RemoveCustomRule)
+    var customPhrasesPath = Path.Combine(Path.GetTempPath(), "trikey_phrases_" + Guid.NewGuid().ToString("N") + ".txt");
+    try
+    {
+        var pcSave = new PhraseCorrector(customPhrasesPath);
+        pcSave.AddRule("công ty abc", "Công ty ABC");
+        pcSave.SaveCustomRules();
+        var pcReload = new PhraseCorrector(customPhrasesPath);
+        Assert(pcReload.CustomRules.TryGetValue("công ty abc", out var mapped) && mapped == "Công ty ABC",
+            "PhraseCorrector.SaveAndReload");
+        Assert(pcReload.RemoveCustomRule("công ty abc") && !pcReload.CustomRules.ContainsKey("công ty abc"),
+            "PhraseCorrector.RemoveCustomRule");
+    }
+    finally
+    {
+        if (File.Exists(customPhrasesPath)) File.Delete(customPhrasesPath);
+    }
+
+    // TypingStats record & persist
+    var statsPath = Path.Combine(Path.GetTempPath(), "trikey_stats_" + Guid.NewGuid().ToString("N") + ".json");
+    try
+    {
+        var stats = new TypingStats(statsPath);
+        stats.RecordWord(InputMode.VI);
+        stats.RecordWord(InputMode.ZH);
+        stats.RecordWord(InputMode.EN);
+        stats.RecordCorrection();
+        stats.SaveIfDirty();
+        var reloadedStats = new TypingStats(statsPath).Snapshot();
+        Assert(reloadedStats.WordsVi == 1 && reloadedStats.WordsZh == 1 && reloadedStats.WordsEn == 1 && reloadedStats.Corrections == 1,
+            "TypingStats.PersistAndReload");
+    }
+    finally
+    {
+        if (File.Exists(statsPath)) File.Delete(statsPath);
+    }
+
+    // BackupService Export & Import
+    var srcBackupDir = Path.Combine(Path.GetTempPath(), "TriKeyBackupSrc_" + Guid.NewGuid().ToString("N"));
+    var dstBackupDir = Path.Combine(Path.GetTempPath(), "TriKeyBackupDst_" + Guid.NewGuid().ToString("N"));
+    var zipPath = Path.Combine(Path.GetTempPath(), "TriKeyBackup_" + Guid.NewGuid().ToString("N") + ".zip");
+    Directory.CreateDirectory(srcBackupDir);
+    try
+    {
+        File.WriteAllText(Path.Combine(srcBackupDir, "config.json"), "{\"Language\":\"en\"}");
+        File.WriteAllText(Path.Combine(srcBackupDir, "phrases.txt"), "abc => xyz");
+        int exported = BackupService.ExportBackup(zipPath, srcBackupDir);
+        int imported = BackupService.ImportBackup(zipPath, dstBackupDir);
+        Assert(exported == 2 && imported == 2
+            && File.ReadAllText(Path.Combine(dstBackupDir, "config.json")).Contains("\"en\"")
+            && File.ReadAllText(Path.Combine(dstBackupDir, "phrases.txt")).Contains("abc => xyz"),
+            "BackupService.ExportAndImport");
+    }
+    finally
+    {
+        if (Directory.Exists(srcBackupDir)) Directory.Delete(srcBackupDir, true);
+        if (Directory.Exists(dstBackupDir)) Directory.Delete(dstBackupDir, true);
+        if (File.Exists(zipPath)) File.Delete(zipPath);
+    }
+
     var viDate = new VietnameseEngine(new ViSettings(), new Dictionary<string, string>
     {
         ["dt"] = "$DATE $TIME",
