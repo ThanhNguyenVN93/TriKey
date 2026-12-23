@@ -65,15 +65,21 @@
             </Style>
             <Style TargetType="TabItem">
                 <Setter Property="Foreground" Value="{DynamicResource TextBrush}"/>
+                <Setter Property="Cursor" Value="Hand"/>
                 <Setter Property="Template">
                     <Setter.Value>
                         <ControlTemplate TargetType="TabItem">
-                            <Border x:Name="Chrome" Padding="12,8" Margin="1" CornerRadius="6" Background="Transparent">
-                                <ContentPresenter ContentSource="Header"/>
+                            <Border x:Name="Chrome" Padding="12,6" Margin="0,2,4,4" CornerRadius="6" Background="Transparent">
+                                <ContentPresenter ContentSource="Header" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                             </Border>
                             <ControlTemplate.Triggers>
+                                <Trigger Property="IsMouseOver" Value="True">
+                                    <Setter TargetName="Chrome" Property="Background" Value="{DynamicResource ElevatedBrush}"/>
+                                </Trigger>
                                 <Trigger Property="IsSelected" Value="True">
-                                    <Setter TargetName="Chrome" Property="Background" Value="{DynamicResource AccentBrush}"/>
+                                    <Setter TargetName="Chrome" Property="Background" Value="{DynamicResource SecondaryAccentBrush}"/>
+                                    <Setter Property="Foreground" Value="White"/>
+                                    <Setter Property="FontWeight" Value="SemiBold"/>
                                 </Trigger>
                             </ControlTemplate.Triggers>
                         </ControlTemplate>
