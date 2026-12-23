@@ -17,7 +17,7 @@
         </DockPanel>
 
         <Border Background="{DynamicResource ElevatedBrush}"
-                BorderBrush="{DynamicResource BorderBrush}"
+                BorderBrush="{DynamicResource BorderLineBrush}"
                 BorderThickness="1" CornerRadius="8" Padding="12,10">
             <ScrollViewer MaxHeight="280" VerticalScrollBarVisibility="Auto">
                 <TextBlock x:Name="NotesText" TextWrapping="Wrap" FontSize="12.5" LineHeight="20"/>
@@ -27,7 +27,7 @@
         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,12,0,0">
             <Button x:Name="CancelButton" Padding="14,6" Margin="0,0,8,0"
                     Background="{DynamicResource ElevatedBrush}" Foreground="{DynamicResource TextBrush}"
-                    BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1"
+                    BorderBrush="{DynamicResource BorderLineBrush}" BorderThickness="1"
                     Click="OnCancelClick"/>
             <Button x:Name="PrimaryButton" Padding="16,6"
                     Background="{DynamicResource AccentBrush}" Foreground="White"

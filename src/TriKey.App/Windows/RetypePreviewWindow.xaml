@@ -17,7 +17,7 @@
         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,12,0,0">
             <Button x:Name="CancelButton" Padding="14,6" Margin="0,0,8,0"
                     Background="{DynamicResource ElevatedBrush}" Foreground="{DynamicResource TextBrush}"
-                    BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" Click="OnCancelClick"/>
+                    BorderBrush="{DynamicResource BorderLineBrush}" BorderThickness="1" Click="OnCancelClick"/>
             <Button x:Name="ApplyButton" Padding="16,6"
                     Background="{DynamicResource AccentBrush}" Foreground="White"
                     FontWeight="SemiBold" BorderThickness="0" Click="OnApplyClick"/>

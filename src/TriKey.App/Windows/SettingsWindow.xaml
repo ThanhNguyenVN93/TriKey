@@ -1,7 +1,7 @@
 <Window x:Class="TriKey.App.Windows.SettingsWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Width="620" SizeToContent="Height" ResizeMode="CanMinimize" WindowStartupLocation="CenterScreen"
+        Width="680" SizeToContent="Height" ResizeMode="CanMinimize" WindowStartupLocation="CenterScreen"
         Icon="pack://application:,,,/TriKey;component/Assets/trikey.ico"
         Background="{DynamicResource BackgroundBrush}" Foreground="{DynamicResource TextBrush}">
     <Window.Resources>
@@ -11,7 +11,7 @@
                 <Setter.Value>
                     <ControlTemplate TargetType="GroupBox">
                         <Border Background="{DynamicResource ElevatedBrush}"
-                                BorderBrush="{DynamicResource BorderBrush}"
+                                BorderBrush="{DynamicResource BorderLineBrush}"
                                 BorderThickness="1" CornerRadius="8" Padding="10,8">
                             <StackPanel>
                                 <ContentPresenter ContentSource="Header"
@@ -35,7 +35,7 @@
             <Setter Property="Margin" Value="4,0,0,0"/>
             <Setter Property="Background" Value="{DynamicResource ElevatedBrush}"/>
             <Setter Property="Foreground" Value="{DynamicResource TextBrush}"/>
-            <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderLineBrush}"/>
             <Setter Property="BorderThickness" Value="1"/>
             <Setter Property="Template">
                 <Setter.Value>
@@ -146,50 +146,54 @@
             </TabItem>
             <TabItem x:Name="VietnameseTab">
                 <ScrollViewer VerticalScrollBarVisibility="Auto">
-                    <StackPanel Margin="8">
+                    <StackPanel Margin="10">
                         <GroupBox x:Name="OtherGroup" Foreground="{DynamicResource TextBrush}">
-                            <StackPanel Margin="6">
-                                <CheckBox x:Name="FreeMarkingCheck"/>
-                                <CheckBox x:Name="ModernToneCheck"/>
-                                <CheckBox x:Name="SpellCheck"/>
-                                <CheckBox x:Name="AutoRestoreCheck"/>
-                                <CheckBox x:Name="FjwzCheck"/>
-                                <CheckBox x:Name="QuickTelexCheck"/>
-                                <CheckBox x:Name="ClipboardCheck"/>
-                                <CheckBox x:Name="FixBrowserSuggestCheck"/>
-                                <CheckBox x:Name="RetypeCheck"/>
-                                <CheckBox x:Name="TeencodeCheck"/>
-                                <CheckBox x:Name="LatexCheck"/>
-                                <CheckBox x:Name="AutoCapitalizeCheck"/>
-                                <CheckBox x:Name="AutoSpaceCheck"/>
-                                <CheckBox x:Name="ShortTypingCheck"/>
-                                <CheckBox x:Name="TypoCheck"/>
-                                <CheckBox x:Name="SpaceSlipCheck"/>
-                                <CheckBox x:Name="VimModeCheck"/>
-                                <CheckBox x:Name="PhraseCheck"/>
-                                <CheckBox x:Name="AutoCharsetByFontCheck"/>
-                                <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
-                                    <Button x:Name="CustomKeymapButton" Margin="0,0,6,0" Click="OnCustomKeymap"/>
+                            <StackPanel Margin="4,2">
+                                <UniformGrid Columns="2">
+                                    <CheckBox x:Name="FreeMarkingCheck" Margin="0,3,10,3"/>
+                                    <CheckBox x:Name="ModernToneCheck" Margin="0,3,0,3"/>
+                                    <CheckBox x:Name="SpellCheck" Margin="0,3,10,3"/>
+                                    <CheckBox x:Name="AutoRestoreCheck" Margin="0,3,0,3"/>
+                                    <CheckBox x:Name="FjwzCheck" Margin="0,3,10,3"/>
+                                    <CheckBox x:Name="QuickTelexCheck" Margin="0,3,0,3"/>
+                                    <CheckBox x:Name="ClipboardCheck" Margin="0,3,10,3"/>
+                                    <CheckBox x:Name="FixBrowserSuggestCheck" Margin="0,3,0,3"/>
+                                    <CheckBox x:Name="RetypeCheck" Margin="0,3,10,3"/>
+                                    <CheckBox x:Name="TeencodeCheck" Margin="0,3,0,3"/>
+                                    <CheckBox x:Name="LatexCheck" Margin="0,3,10,3"/>
+                                    <CheckBox x:Name="AutoCapitalizeCheck" Margin="0,3,0,3"/>
+                                    <CheckBox x:Name="AutoSpaceCheck" Margin="0,3,10,3"/>
+                                    <CheckBox x:Name="ShortTypingCheck" Margin="0,3,0,3"/>
+                                    <CheckBox x:Name="TypoCheck" Margin="0,3,10,3"/>
+                                    <CheckBox x:Name="SpaceSlipCheck" Margin="0,3,0,3"/>
+                                    <CheckBox x:Name="VimModeCheck" Margin="0,3,10,3"/>
+                                    <CheckBox x:Name="PhraseCheck" Margin="0,3,0,3"/>
+                                    <CheckBox x:Name="AutoCharsetByFontCheck" Margin="0,3,10,3"/>
+                                </UniformGrid>
+                                <WrapPanel Margin="0,8,0,2">
+                                    <Button x:Name="CustomKeymapButton" Margin="0,0,8,0" Click="OnCustomKeymap"/>
                                     <Button x:Name="PhraseEditorButton" Margin="0" Click="OnPhraseEditor"/>
-                                </StackPanel>
+                                </WrapPanel>
                             </StackPanel>
                         </GroupBox>
-                        <GroupBox x:Name="MacroGroup" Foreground="{DynamicResource TextBrush}">
-                            <StackPanel Margin="6">
-                                <CheckBox x:Name="MacroCheck"/>
-                                <CheckBox x:Name="MacroEnglishCheck"/>
-                                <Button x:Name="EditMacrosButton" HorizontalAlignment="Left" Click="OnEditMacros"/>
-                            </StackPanel>
+                        <GroupBox x:Name="MacroGroup" Foreground="{DynamicResource TextBrush}" Margin="0">
+                            <DockPanel Margin="4,2">
+                                <Button x:Name="EditMacrosButton" DockPanel.Dock="Right" VerticalAlignment="Center" Click="OnEditMacros"/>
+                                <UniformGrid Columns="2">
+                                    <CheckBox x:Name="MacroCheck" Margin="0,2,10,2"/>
+                                    <CheckBox x:Name="MacroEnglishCheck" Margin="0,2,0,2"/>
+                                </UniformGrid>
+                            </DockPanel>
                         </GroupBox>
                     </StackPanel>
                 </ScrollViewer>
             </TabItem>
             <TabItem x:Name="MacroTab">
                 <ScrollViewer VerticalScrollBarVisibility="Auto">
-                    <StackPanel Margin="12">
-                        <TextBlock x:Name="MacroListLabel" Margin="0,0,0,2"/>
-                        <ListBox x:Name="MacroList" Height="140"/>
-                        <DockPanel>
+                    <StackPanel Margin="10">
+                        <TextBlock x:Name="MacroListLabel" Margin="0,0,0,2" FontWeight="SemiBold"/>
+                        <ListBox x:Name="MacroList" Height="110"/>
+                        <DockPanel Margin="0,4,0,0">
                             <Button x:Name="ExportMacrosButton" DockPanel.Dock="Right" Click="OnExportMacros"/>
                             <Button x:Name="ImportMacrosButton" DockPanel.Dock="Right" Click="OnImportMacros"/>
                             <Button x:Name="RemoveMacroButton" DockPanel.Dock="Right" Click="OnRemoveMacro"/>
@@ -197,9 +201,9 @@
                             <TextBox x:Name="MacroKeyBox" Width="100"/>
                             <TextBox x:Name="MacroValueBox"/>
                         </DockPanel>
-                        <CheckBox x:Name="AppAwareCheck" Margin="0,12,0,2"/>
-                        <ListBox x:Name="RuleList" Height="140"/>
-                        <DockPanel>
+                        <CheckBox x:Name="AppAwareCheck" Margin="0,10,0,2"/>
+                        <ListBox x:Name="RuleList" Height="110"/>
+                        <DockPanel Margin="0,4,0,0">
                             <Button x:Name="RemoveRuleButton" DockPanel.Dock="Right" Click="OnRemoveRule"/>
                             <Button x:Name="AddRuleButton" DockPanel.Dock="Right" Click="OnAddRule"/>
                             <ComboBox x:Name="RuleModeBox" DockPanel.Dock="Right" Width="70" Margin="2"/>
@@ -240,7 +244,7 @@
                 <ScrollViewer VerticalScrollBarVisibility="Auto">
                     <StackPanel Margin="12">
                         <Border Background="{DynamicResource ElevatedBrush}"
-                                BorderBrush="{DynamicResource BorderBrush}"
+                                BorderBrush="{DynamicResource BorderLineBrush}"
                                 BorderThickness="1" CornerRadius="8" Padding="14,12" Margin="0,0,0,10">
                             <StackPanel>
                                 <DockPanel>
