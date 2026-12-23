@@ -366,6 +366,7 @@ public partial class App : Application
         settingsItem.AutoSize = false;
         settingsItem.Size = Forms.TextRenderer.MeasureText(settingsItem.Text, _boldMenuFont) + new Drawing.Size(40, 8);
         menu.Items.Add(settingsItem);
+        menu.Items.Add(_ime.T("settings.tab.about"), null, (_, _) => { ShowSettings(); _settings?.OpenAboutTab(); });
         menu.Items.Add(_ime.T("menu.guide"), null, (_, _) => new GuideWindow(_ime!).Show());
         menu.Items.Add(_ime.T("wizard.title"), null, (_, _) => ShowWizard());
         menu.Items.Add(_ime.T("update.check"), null, (_, _) => { ShowSettings(); _settings?.CheckUpdatesFromTray(); });

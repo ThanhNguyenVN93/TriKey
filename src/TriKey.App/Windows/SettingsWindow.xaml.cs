@@ -398,6 +398,16 @@ public partial class SettingsWindow : Window
         Tabs.SelectedItem = MacroTab;
     }
 
+    public void OpenAboutTab()
+    {
+        if (!_expanded)
+        {
+            _expanded = true;
+            ApplyExpanded();
+        }
+        Tabs.SelectedItem = AboutTab;
+    }
+
     private void OnEnableChineseChanged(object sender, RoutedEventArgs e)
     {
         if (!IsLoaded) return;
