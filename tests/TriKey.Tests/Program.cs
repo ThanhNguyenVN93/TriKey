@@ -672,11 +672,23 @@ string SimulateTyping(IEngine engine, string keys)
     try
     {
         Assert(!AppDataPaths.IsPortable(portableDir), "Portable.FalseWithoutFlag");
+        File.WriteAllText(Path.Combine(portableDir, "config.json"), "{}");
+        Assert(!AppDataPaths.IsPortable(portableDir), "Portable.FalseWithConfigOnly");
         File.WriteAllText(Path.Combine(portableDir, "portable.flag"), "");
         Assert(AppDataPaths.IsPortable(portableDir) && AppDataPaths.GetDataDirectory(portableDir) == portableDir, "Portable.TrueWithFlag");
+
+        var roPath = Path.Combine(portableDir, "ro_config.json");
+        var roMgr = new ConfigManager(roPath);
+        roMgr.Save(new AppConfig { Hotkey = "Ctrl+Space" });
+        File.SetAttributes(roPath, FileAttributes.ReadOnly);
+        roMgr.Save(new AppConfig { Hotkey = "Ctrl+Shift", WizardCompleted = true });
+        var roLoaded = roMgr.Load();
+        Assert(roLoaded.Hotkey == "Ctrl+Shift" && roLoaded.WizardCompleted, "ConfigManager.OverwriteReadOnly");
     }
     finally
     {
+        foreach (var f in Directory.GetFiles(portableDir))
+            File.SetAttributes(f, FileAttributes.Normal);
         Directory.Delete(portableDir, true);
     }
 
@@ -845,6 +857,64 @@ string SimulateTyping(IEngine engine, string keys)
     Assert(SimulateTyping(viSlip, "truowc sddi ") == "trước đi ", "VI.SpaceSlip_Early_truowc_sddi");
     viSlip.Reset();
     Assert(SimulateTyping(viSlip, "lamfv ieecj ") == "làm việc ", "VI.SpaceSlip_Late_lamfv_ieecj");
+    viSlip.Reset();
+    Assert(SimulateTyping(viSlip, "muoon s ") == "muốn ", "VI.SpaceSlip_SingleToneKey");
+
+    vi.Reset();
+    Assert(SimulateTyping(vi, "muon " + (char)8 + "os ") == "muốn ", "VI.Rehydrate_MuonSpaceBackspace_os");
+    vi.Reset();
+    Assert(SimulateTyping(vi, "muon d" + (char)8 + (char)8 + "os ") == "muốn ", "VI.Rehydrate_UnfinishedNextWord_Backspace");
+    vi.Reset();
+    Assert(SimulateTyping(vi, "nguoi " + (char)8 + "wf ") == "người ", "VI.Rehydrate_NguoiSpaceBackspace_wf");
+    var viNoRestore = new VietnameseEngine(new ViSettings { AutoRestore = false });
+    Assert(SimulateTyping(viNoRestore, "nhuongs " + (char)8 + "w ") == "nhướng ", "VI.Rehydrate_NhuongsSpaceBackspace_w");
+    vi.Reset();
+    Assert(SimulateTyping(vi, "muon  " + (char)8 + (char)8 + "os ") == "muốn ", "VI.Rehydrate_DoubleSpaceBackspace");
+    vi.Reset();
+    Assert(SimulateTyping(vi, "server " + (char)8 + (char)8 + " ") == "serve ", "VI.Rehydrate_AutoRestoredEnglish");
+
+    var viTypoPersistSettings = new ViSettings { TypoCorrection = true };
+    var viTypoPersist1 = new VietnameseEngine(viTypoPersistSettings);
+    Assert(SimulateTyping(viTypoPersist1, "phmis " + (char)8 + " ") == "phmis ", "VI.UndoAutoCorrect_And_AdaptiveSuppression");
+    var viTypoPersist2 = new VietnameseEngine(viTypoPersistSettings);
+    Assert(SimulateTyping(viTypoPersist2, "phmis ") == "phmis ", "VI.PersistentSuppression_SurvivesNewEngine");
+    viTypo.Reset();
+    Assert(SimulateTyping(viTypo, "nguowig ") == "người ", "VI.TypoCorrection_QwertyNeighbor");
+    viTypo.Reset();
+    Assert(SimulateTyping(viTypo, "banu ") == "banu ", "VI.BigramDisambiguation_AmbiguousAloneStaysRaw");
+    viTypo.Reset();
+    Assert(SimulateTyping(viTypo, "keets banu ") == "kết bạn ", "VI.BigramDisambiguation_KetBan");
+
+    var viLearnSettings = new ViSettings { TypoCorrection = true };
+    var viLearn = new VietnameseEngine(viLearnSettings);
+    SimulateTyping(viLearn, "tinhf banj ");
+    viLearn.Reset();
+    SimulateTyping(viLearn, "tinhf banj ");
+    viLearn.Reset();
+    Assert(SimulateTyping(viLearn, "banu ") == "banu ", "VI.LearnedBigram_AmbiguousAloneStaysRaw");
+    viLearn.Reset();
+    Assert(SimulateTyping(viLearn, "tinhf banu ") == "tình bạn ", "VI.LearnedBigram_TinhBan");
+
+    vi.Reset();
+    Assert(SimulateTyping(vi, "fooBar ") == "fooBar ", "VI.ContextLock_CamelCase_fooBar");
+    vi.Reset();
+    Assert(SimulateTyping(vi, "www.") == "www.", "VI.ContextLock_UrlPrefix_www");
+    vi.Reset();
+    Assert(SimulateTyping(vi, "tuans@gmail.com ") == "tuans@gmail.com ", "VI.ContextLock_Email_tuans");
+    vi.Reset();
+    Assert(SimulateTyping(vi, "app.exe ") == "app.exe ", "VI.EnglishLookalike_exe");
+    foreach (var tech in new[] { "ux", "ios", "macos", "bios", "webp", "pwsh", "wget", "bool", "await", "docs", "apps", "docker", "redis", "docx", "xlsx" })
+    {
+        vi.Reset();
+        Assert(SimulateTyping(vi, tech + " ") == tech + " ", $"VI.EnglishLookalike_{tech}");
+    }
+    vi.Reset();
+    Assert(SimulateTyping(vi, "gif tar ") == "gì tả ", "VI.PreservesRealViWords_gif_tar");
+
+    var viShortLog = new VietnameseEngine(new ViSettings { ShortTyping = true });
+    Assert(SimulateTyping(viShortLog, "ddocj log ") == "đọc log ", "VI.ShortTyping_PreservesLog");
+    viShortLog.Reset();
+    Assert(SimulateTyping(viShortLog, "bug tag zip ") == "bug tag zip ", "VI.ShortTyping_PreservesShortTechWords");
 
     Assert(ModeRouter.IsTerminalProcess("WindowsTerminal.exe") && !ModeRouter.IsTerminalProcess("Code.exe"),
         "ModeRouter.IsTerminalProcess");

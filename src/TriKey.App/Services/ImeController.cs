@@ -69,6 +69,7 @@ public sealed class ImeController : IDisposable
         Config = _configManager.Load();
         Router = new ModeRouter(Config);
         Vietnamese = new VietnameseEngine(Config.Vi, Config.Macros);
+        Vietnamese.CorrectionSuppressed += _ => _dispatcher.BeginInvoke(() => { if (!_disposed) SaveConfig(); });
         var userDb = Path.Combine(Path.GetDirectoryName(_configManager.ConfigPath)!, "userdb.json");
         _userDbPath = userDb;
         Router.ModeChanged += mode =>
@@ -155,6 +156,11 @@ public sealed class ImeController : IDisposable
     {
         if (_disposed) return;
         Stats.SaveIfDirty();
+        if (Vietnamese.HasDirtyLearnedBigrams)
+        {
+            Vietnamese.MarkLearnedBigramsSaved();
+            SaveConfig();
+        }
         _disposed = true;
         _timer.Stop();
         _clipboardRestoreTimer?.Stop();
@@ -227,11 +233,14 @@ public sealed class ImeController : IDisposable
         var fresh = _configManager.Load();
         Config = fresh;
         Vietnamese = new VietnameseEngine(Config.Vi, Config.Macros);
+        Vietnamese.CorrectionSuppressed += _ => _dispatcher.BeginInvoke(() => { if (!_disposed) SaveConfig(); });
         _chinese = null;
         _phraseCorrector.Reload();
         ResetEngines();
         ConfigChanged?.Invoke();
     }
+
+    public string ConfigPath => _configManager.ConfigPath;
 
     public void SaveConfig()
     {
@@ -242,6 +251,7 @@ public sealed class ImeController : IDisposable
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             Debug.WriteLine(ex);
+            AppLog.Error($"Failed to save config to '{_configManager.ConfigPath}'", ex);
         }
         ConfigChanged?.Invoke();
     }
@@ -903,7 +913,7 @@ public sealed class ImeController : IDisposable
         _pendingRetype = null;
 
         var window = GetForegroundWindow();
-        var clicked = (GetAsyncKeyState(0x01) & 1) != 0;
+        var clicked = ((GetAsyncKeyState(0x01) | GetAsyncKeyState(0x02)) & 1) != 0;
         if (window != _typingWindow)
         {
             _typingWindow = window;
@@ -988,7 +998,14 @@ public sealed class ImeController : IDisposable
         {
             Stats.RecordWord(Router.CurrentMode);
             if (Stats.Snapshot() is var s && (s.WordsVi + s.WordsZh + s.WordsEn) % 50 == 0)
+            {
                 Stats.SaveIfDirty();
+                if (Vietnamese.HasDirtyLearnedBigrams)
+                {
+                    Vietnamese.MarkLearnedBigramsSaved();
+                    _dispatcher.BeginInvoke(() => { if (!_disposed) SaveConfig(); });
+                }
+            }
         }
         Apply(result);
         return result.Handled;
@@ -1007,7 +1024,19 @@ public sealed class ImeController : IDisposable
         {
             if (vk == 0x08)
             {
-                if (_currentWord.Length > 0) _currentWord.Length--;
+                if (_currentWord.Length > 0)
+                {
+                    _currentWord.Length--;
+                }
+                else
+                {
+                    var rehydrated = Vietnamese.CurrentDisplayedWord;
+                    if (rehydrated.Length > 0)
+                    {
+                        _currentWord.Append(rehydrated);
+                        _phraseCorrector.Reset();
+                    }
+                }
                 return null;
             }
             if (key.Char == ' ')

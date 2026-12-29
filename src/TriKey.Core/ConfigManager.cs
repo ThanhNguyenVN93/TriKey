@@ -9,8 +9,7 @@ public static class AppDataPaths
     public static bool IsPortable(string? baseDir = null)
     {
         var dir = baseDir ?? AppContext.BaseDirectory;
-        return File.Exists(Path.Combine(dir, "portable.flag"))
-            || File.Exists(Path.Combine(dir, "config.json"));
+        return File.Exists(Path.Combine(dir, "portable.flag"));
     }
 
     public static string GetDataDirectory(string? baseDir = null)
@@ -22,6 +21,42 @@ public static class AppDataPaths
 
     public static string GetPath(string fileName, string? baseDir = null) =>
         Path.Combine(GetDataDirectory(baseDir), fileName);
+}
+
+public static class AppLog
+{
+    private static readonly object Gate = new();
+    private const long MaxBytes = 512 * 1024;
+
+    public static string LogPath => AppDataPaths.GetPath("trikey.log");
+
+    public static void Info(string message) => Write("INFO", message);
+    public static void Error(string message, Exception? ex = null) =>
+        Write("ERROR", ex is null ? message : $"{message}: {ex.GetType().Name}: {ex.Message}");
+
+    private static void Write(string level, string message)
+    {
+        try
+        {
+            var path = LogPath;
+            var dir = Path.GetDirectoryName(path);
+            if (dir is not null) Directory.CreateDirectory(dir);
+            lock (Gate)
+            {
+                if (File.Exists(path) && new FileInfo(path).Length > MaxBytes)
+                {
+                    var old = path + ".old";
+                    if (File.Exists(old)) File.Delete(old);
+                    File.Move(path, old);
+                }
+                File.AppendAllText(path, $"{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff} [{level}] {message}{Environment.NewLine}");
+            }
+        }
+        catch
+        {
+            // Logging must never crash the application.
+        }
+    }
 }
 
 public sealed class ConfigManager
@@ -70,6 +105,10 @@ public sealed class ConfigManager
                 .ToList();
             config.Language ??= "vi";
             config.Vi ??= new ViSettings();
+            config.Vi.SuppressedWords ??= [];
+            config.Vi.LearnedBigrams = config.Vi.LearnedBigrams is null
+                ? new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase)
+                : new Dictionary<string, int>(config.Vi.LearnedBigrams, StringComparer.OrdinalIgnoreCase);
             config.Zh ??= new ZhSettings();
             return config;
         }
@@ -87,15 +126,40 @@ public sealed class ConfigManager
 
     public void Save(AppConfig config)
     {
-        var dir = Path.GetDirectoryName(Path.GetFullPath(ConfigPath));
+        var fullPath = Path.GetFullPath(ConfigPath);
+        var dir = Path.GetDirectoryName(fullPath);
         if (dir is not null) Directory.CreateDirectory(dir);
-        var temp = ConfigPath + ".tmp";
-        File.WriteAllText(temp, JsonSerializer.Serialize(config, Json));
+        var temp = fullPath + ".tmp";
+        var json = JsonSerializer.Serialize(config, Json);
+
+        for (int attempt = 0; attempt < 3; attempt++)
+        {
+            try
+            {
+                File.WriteAllText(temp, json);
+                if (File.Exists(fullPath))
+                {
+                    var attrs = File.GetAttributes(fullPath);
+                    if ((attrs & FileAttributes.ReadOnly) != 0)
+                        File.SetAttributes(fullPath, attrs & ~FileAttributes.ReadOnly);
+                }
 #if NETFRAMEWORK
-        if (File.Exists(ConfigPath)) File.Delete(ConfigPath);
-        File.Move(temp, ConfigPath);
+                if (File.Exists(fullPath)) File.Delete(fullPath);
+                File.Move(temp, fullPath);
 #else
-        File.Move(temp, ConfigPath, overwrite: true);
+                File.Move(temp, fullPath, overwrite: true);
 #endif
+                return;
+            }
+            catch (IOException) when (attempt < 2)
+            {
+                Thread.Sleep(40);
+            }
+            catch
+            {
+                try { if (File.Exists(temp)) File.Delete(temp); } catch { }
+                throw;
+            }
+        }
     }
 }

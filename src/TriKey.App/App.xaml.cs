@@ -61,6 +61,7 @@ public partial class App : Application
         try
         {
             _ime = new ImeController();
+            AppLog.Info($"Startup: DataDir={AppDataPaths.GetDataDirectory()}, ConfigPath={_ime.ConfigPath}, WizardCompleted={_ime.Config.WizardCompleted}, IsAdmin={StartupService.IsAdministrator()}");
             if (StartupService.IsAdministrator() && _ime.Config.StartWithWindows && _ime.Config.RunAsAdmin && _ime.Config.BypassUacOnStartup)
             {
                 try { _ime.SetStartWithWindows(true, true, true); }

@@ -7,7 +7,7 @@ namespace TriKey.App.Windows;
 public partial class SetupWizardWindow : Window
 {
     private readonly ImeController _ime;
-    private readonly (ViInputMethod Method, string Hotkey, bool Compact, InputMode Mode) _original;
+    private readonly InputMode _originalMode;
     private int _step;
     private bool _finished;
 
@@ -15,7 +15,7 @@ public partial class SetupWizardWindow : Window
     {
         _ime = ime;
         var config = ime.Config;
-        _original = (config.Vi.InputMethod, config.Hotkey, config.CompactFloatingBar, ime.Router.CurrentMode);
+        _originalMode = ime.Router.CurrentMode;
         InitializeComponent();
 
         Title = ime.T("wizard.title");
@@ -31,9 +31,9 @@ public partial class SetupWizardWindow : Window
         PreviewButton.Content = ime.T("common.preview");
         BackButton.Content = ime.T("common.back");
 
-        // While previewing, every choice takes effect immediately.
+        // Persist every radio choice immediately after initial state is populated.
         foreach (var radio in new[] { TelexRadio, VniRadio, CtrlSpaceRadio, CtrlShiftRadio, AltZRadio, CompactRadio, FullRadio })
-            radio.Checked += (_, _) => { if (TryBox.Visibility == Visibility.Visible) ApplyChoices(); };
+            radio.Checked += (_, _) => ApplyChoices();
 
         Closed += OnClosed;
         ShowStep();
@@ -90,9 +90,8 @@ public partial class SetupWizardWindow : Window
     private void OnClosed(object? sender, EventArgs e)
     {
         if (_finished) return;
-        (_ime.Config.Vi.InputMethod, _ime.Config.Hotkey, _ime.Config.CompactFloatingBar, var mode) = _original;
-        _ime.ResetEngines();
-        _ime.Router.SetMode(mode);
-        _ime.SaveConfig();
+        ApplyChoices();
+        if (TryBox.Visibility == Visibility.Visible)
+            _ime.Router.SetMode(_originalMode);
     }
 }
