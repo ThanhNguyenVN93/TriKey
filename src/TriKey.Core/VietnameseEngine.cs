@@ -18,7 +18,23 @@ public sealed class VietnameseEngine : IEngine
         int LastToneRawLen,
         int LastMarkRawLen);
 
+    private sealed class CommittedWord
+    {
+        public required Letter[] Letters { get; init; }
+        public required int Tone { get; init; }
+        public required string Raw { get; init; }
+        public required string Shown { get; init; }
+        public required bool Locked { get; init; }
+        public required bool Transformed { get; init; }
+        public required bool Undone { get; init; }
+        public required int LastToneRawLen { get; init; }
+        public required int LastMarkRawLen { get; init; }
+        public required Snapshot[] History { get; init; }
+        public int TrailingSpaces { get; set; } = 1;
+    }
+
     private const int VkBack = 0x08, VkTab = 0x09, VkReturn = 0x0D;
+    private const int MaxWordHistory = 4;
 
     private readonly ViSettings _settings;
     private readonly IReadOnlyDictionary<string, string> _macros;
@@ -37,14 +53,33 @@ public sealed class VietnameseEngine : IEngine
     private bool _shouldCapitalize;
     private bool _pendingAutoSpace;
     private readonly StringBuilder _latexBuffer = new();
+    private readonly List<CommittedWord> _wordHistory = [];
+    private readonly HashSet<string> _suppressedCorrections = new(StringComparer.OrdinalIgnoreCase);
+    private (string Raw, string OriginalShown, string ReplacedText, string BreakText)? _pendingUndoCorrection;
     private (string Raw, string Shown)? _lastSpaceWord;
     private int _lastToneRawLen = -1;
     private int _lastMarkRawLen = -1;
+
+    /// <summary>The currently composed word as encoded for output (empty when no word is active).</summary>
+    public string CurrentDisplayedWord => _letters.Count == 0 ? "" : Encode(Display());
+
+    /// <summary>Fired when the user undoes an auto-correction so the host can persist the suppression.</summary>
+    public event Action<string>? CorrectionSuppressed;
+
+    /// <summary>True when new user bigrams have been recorded since the last save.</summary>
+    public bool HasDirtyLearnedBigrams { get; private set; }
+
+    public void MarkLearnedBigramsSaved() => HasDirtyLearnedBigrams = false;
 
     public VietnameseEngine(ViSettings settings, IReadOnlyDictionary<string, string>? macros = null)
     {
         _settings = settings;
         _macros = macros ?? new Dictionary<string, string>();
+        if (_settings.SuppressedWords is { Count: > 0 })
+        {
+            foreach (var w in _settings.SuppressedWords)
+                if (!string.IsNullOrWhiteSpace(w)) _suppressedCorrections.Add(w);
+        }
     }
 
     public void Reset() => ResetCore(clearSpaceSlip: true);
@@ -57,7 +92,12 @@ public sealed class VietnameseEngine : IEngine
         _tone = 0;
         _locked = _transformed = _undone = _standaloneW = _showingRawByCtrl = _latexActive = false;
         _prevSentencePunctuation = _shouldCapitalize = _pendingAutoSpace = false;
-        if (clearSpaceSlip) _lastSpaceWord = null;
+        if (clearSpaceSlip)
+        {
+            _lastSpaceWord = null;
+            _wordHistory.Clear();
+            _pendingUndoCorrection = null;
+        }
         _latexBuffer.Clear();
         _lastToneRawLen = _lastMarkRawLen = -1;
     }
@@ -115,6 +155,27 @@ public sealed class VietnameseEngine : IEngine
         if (key.VkCode == VkBack)
         {
             _prevSentencePunctuation = _shouldCapitalize = _pendingAutoSpace = false;
+            if (_pendingUndoCorrection is { } undo)
+            {
+                _pendingUndoCorrection = null;
+                if (_suppressedCorrections.Add(undo.Raw))
+                {
+                    _settings.SuppressedWords ??= [];
+                    if (!_settings.SuppressedWords.Contains(undo.Raw, StringComparer.OrdinalIgnoreCase))
+                    {
+                        if (_settings.SuppressedWords.Count >= 128) _settings.SuppressedWords.RemoveAt(0);
+                        _settings.SuppressedWords.Add(undo.Raw);
+                        CorrectionSuppressed?.Invoke(undo.Raw);
+                    }
+                }
+                RehydrateWord(CapturePlainCommittedWord(undo.Raw));
+                return new EngineResult
+                {
+                    Handled = true,
+                    BackspaceCount = Encode(undo.ReplacedText).Length + undo.BreakText.Length,
+                    CommitText = undo.Raw,
+                };
+            }
             if (_latexActive)
             {
                 if (_latexBuffer.Length > 0) _latexBuffer.Length--;
@@ -124,6 +185,7 @@ public sealed class VietnameseEngine : IEngine
             Backspace();
             return EngineResult.PassThrough;
         }
+        _pendingUndoCorrection = null;
 
         if (_settings.LatexSymbols)
         {
@@ -225,8 +287,28 @@ public sealed class VietnameseEngine : IEngine
         _history.Add(new Snapshot([.. _letters], _tone, _raw.ToString(), _locked, _transformed, _undone,
             _lastToneRawLen, _lastMarkRawLen));
         _raw.Append(c);
-        if (englishOnly) _letters.Add(Plain(c));
-        else Apply(c);
+        if (englishOnly)
+        {
+            _letters.Add(Plain(c));
+        }
+        else if (!_locked && _letters.Count > 0 && !_letters[^1].Upper && char.IsUpper(c))
+        {
+            // camelCase identifier (e.g. fooBar): revert any Vietnamese marks and lock the word.
+            if (_transformed)
+            {
+                var rawBefore = _raw.ToString(0, _raw.Length - 1);
+                _letters.Clear();
+                foreach (var rc in rawBefore) _letters.Add(Plain(rc));
+                _tone = 0;
+                _transformed = false;
+            }
+            _letters.Add(Plain(c));
+            _locked = true;
+        }
+        else
+        {
+            Apply(c);
+        }
 
         var diff = Diff(before, Encode(Display()), originalChar.ToString(), originalChar);
         if (!prependSpace) return diff;
@@ -272,7 +354,12 @@ public sealed class VietnameseEngine : IEngine
 
     private void Backspace()
     {
-        if (_letters.Count == 0) { Reset(); return; }
+        if (_letters.Count == 0)
+        {
+            if (TryRehydrateOnBackspace()) return;
+            Reset();
+            return;
+        }
         // With two-unit encodings one backspace may delete only the mark; we can no longer track reliably.
         var previous = Display();
         var last = previous[^1].ToString();
@@ -283,7 +370,7 @@ public sealed class VietnameseEngine : IEngine
         var index = _history.FindLastIndex(s => s.Letters.Length == target);
         var remaining = _letters.Take(target).ToArray();
         var tone = tonePos == target || !remaining.Any(IsVowel) ? 0 : _tone;
-        if (target == 0) { Reset(); return; }
+        if (target == 0) { ResetCore(clearSpaceSlip: false); return; }
 
         var raw = index >= 0 ? _history[index].Raw : new string(remaining.Select(l => Cased(l.Base, l.Upper)).ToArray());
         var lastToneRawLen = index >= 0 ? _history[index].LastToneRawLen : -1;
@@ -305,11 +392,96 @@ public sealed class VietnameseEngine : IEngine
         if (Display() != previous[..^1]) Reset();
     }
 
+    private bool TryRehydrateOnBackspace()
+    {
+        if (_wordHistory.Count == 0 || _settings.Charset != ViCharset.Unicode) return false;
+        var top = _wordHistory[^1];
+        if (top.TrailingSpaces <= 0)
+        {
+            _wordHistory.RemoveAt(_wordHistory.Count - 1);
+            return false;
+        }
+
+        top.TrailingSpaces--;
+        _lastSpaceWord = null;
+        if (top.TrailingSpaces > 0) return true;
+
+        _wordHistory.RemoveAt(_wordHistory.Count - 1);
+        RehydrateWord(top);
+        if (_wordHistory.Count > 0 && _wordHistory[^1].TrailingSpaces == 1)
+            _lastSpaceWord = (_wordHistory[^1].Raw, _wordHistory[^1].Shown);
+        return true;
+    }
+
+    private void RehydrateWord(CommittedWord top)
+    {
+        _letters.Clear();
+        _letters.AddRange(top.Letters);
+        _history.Clear();
+        _history.AddRange(top.History);
+        _raw.Clear().Append(top.Raw);
+        _tone = top.Tone;
+        _locked = top.Locked;
+        _transformed = top.Transformed;
+        _undone = top.Undone;
+        _standaloneW = false;
+        _showingRawByCtrl = false;
+        _lastToneRawLen = top.LastToneRawLen;
+        _lastMarkRawLen = top.LastMarkRawLen;
+    }
+
+    private CommittedWord CaptureCommittedWord(string raw, string shown) => new()
+    {
+        Letters = [.. _letters],
+        Tone = _tone,
+        Raw = raw,
+        Shown = shown,
+        Locked = _locked,
+        Transformed = _transformed,
+        Undone = _undone,
+        LastToneRawLen = _lastToneRawLen,
+        LastMarkRawLen = _lastMarkRawLen,
+        History = [.. _history],
+    };
+
+    private static CommittedWord CapturePlainCommittedWord(string raw)
+    {
+        var letters = raw.Select(Plain).ToArray();
+        return new CommittedWord
+        {
+            Letters = letters,
+            Tone = 0,
+            Raw = raw,
+            Shown = raw,
+            Locked = false,
+            Transformed = false,
+            Undone = true,
+            LastToneRawLen = -1,
+            LastMarkRawLen = -1,
+            History = [],
+        };
+    }
+
+    private void PushWordHistory(CommittedWord word)
+    {
+        if (_wordHistory.Count >= MaxWordHistory) _wordHistory.RemoveAt(0);
+        _wordHistory.Add(word);
+    }
+
     private EngineResult EndWord(string breakText, bool englishOnly, bool allowMacro)
     {
         if (_letters.Count == 0)
         {
-            Reset();
+            if (!englishOnly && breakText == " " && _wordHistory.Count > 0 && _wordHistory[^1].TrailingSpaces < 4)
+            {
+                _wordHistory[^1].TrailingSpaces++;
+                ResetCore(clearSpaceSlip: false);
+                _lastSpaceWord = null;
+            }
+            else
+            {
+                Reset();
+            }
             return EngineResult.PassThrough;
         }
         if (_showingRawByCtrl)
@@ -321,18 +493,24 @@ public sealed class VietnameseEngine : IEngine
         var shown = Display();
         var raw = _raw.ToString();
         string? replacement = null;
+        var canUndoCorrection = false;
         var prevSpaceWord = _lastSpaceWord;
         _lastSpaceWord = null;
 
-        if (allowMacro && _settings.MacroEnabled && (_macros.TryGetValue(shown, out var expansion) || _macros.TryGetValue(raw, out expansion)))
+        if (!englishOnly && _transformed && IsUrlOrEmailPrefix(raw, breakText))
+        {
+            replacement = raw;
+        }
+        else if (allowMacro && _settings.MacroEnabled && (_macros.TryGetValue(shown, out var expansion) || _macros.TryGetValue(raw, out expansion)))
             replacement = ExpandMacroTokens(expansion);
         else if (!englishOnly && (_settings.AutoRestore || _settings.ShortTyping || _settings.TypoCorrection || _settings.SpaceSlipCorrection))
         {
             if (_settings.SpaceSlipCorrection && prevSpaceWord is { } prev
                 && TrySpaceSlipCorrection(prev.Raw, prev.Shown, raw, shown) is { } slip)
             {
-                ResetCore(clearSpaceSlip: false);
-                if (breakText == " ") _lastSpaceWord = (slip.NewCurrRaw, slip.NewCurrShown);
+                ResetCore(clearSpaceSlip: true);
+                if (breakText == " " && slip.NewCurrRaw.Length > 0)
+                    _lastSpaceWord = (slip.NewCurrRaw, slip.NewCurrShown);
                 return new EngineResult
                 {
                     Handled = true,
@@ -342,19 +520,27 @@ public sealed class VietnameseEngine : IEngine
             }
 
             var valid = IsValidSyllable() || (_settings.Teencode && IsValidTeencodeSyllable(raw));
+            var suppressed = _suppressedCorrections.Contains(raw);
             if (EnglishMarkLookalikes.Contains(raw))
             {
                 if (_transformed && _settings.AutoRestore) replacement = raw;
             }
             else
             {
-                if (_settings.ShortTyping && (!valid || !VietnameseDict.Contains(shown)) && !EnglishWords.Contains(raw))
+                if (!suppressed && _settings.ShortTyping && (!valid || !VietnameseDict.Contains(shown)) && !EnglishWords.Contains(raw))
+                {
                     replacement = TryShortTyping(raw);
+                    if (replacement is not null) canUndoCorrection = true;
+                }
 
                 if (replacement is null && !valid)
                 {
-                    if (_settings.TypoCorrection && !EnglishWords.Contains(raw))
-                        replacement = TryTypoCorrection(raw);
+                    if (!suppressed && _settings.TypoCorrection && !EnglishWords.Contains(raw))
+                    {
+                        var prevWord = _wordHistory.Count > 0 ? _wordHistory[^1].Shown : prevSpaceWord?.Shown;
+                        replacement = TryTypoCorrection(raw, prevWord);
+                        if (replacement is not null) canUndoCorrection = true;
+                    }
 
                     if (replacement is null && _settings.AutoRestore && _transformed)
                     {
@@ -373,9 +559,33 @@ public sealed class VietnameseEngine : IEngine
         }
 
         var finalShown = replacement ?? shown;
-        ResetCore(clearSpaceSlip: false);
-        if (!englishOnly && breakText == " ")
+        var prevForBigram = _wordHistory.Count > 0 ? _wordHistory[^1].Shown : prevSpaceWord?.Shown;
+        if (!englishOnly && breakText == " " && _settings.Charset == ViCharset.Unicode
+            && prevForBigram is not null && (replacement is null || replacement == shown))
+            RecordLearnedBigram(prevForBigram, finalShown);
+
+        CommittedWord? committed = null;
+        if (!englishOnly && breakText == " " && _settings.Charset == ViCharset.Unicode)
+        {
+            if (replacement is null || replacement == shown)
+                committed = CaptureCommittedWord(raw, shown);
+            else if (replacement == raw)
+                committed = CapturePlainCommittedWord(raw);
+        }
+
+        ResetCore(clearSpaceSlip: committed is null);
+        if (canUndoCorrection && replacement is not null && replacement != shown && !englishOnly && _settings.Charset == ViCharset.Unicode)
+            _pendingUndoCorrection = (raw, shown, replacement, breakText);
+
+        if (committed is not null)
+        {
+            PushWordHistory(committed);
             _lastSpaceWord = (raw, finalShown);
+        }
+        else if (!englishOnly && breakText == " ")
+        {
+            _lastSpaceWord = (raw, finalShown);
+        }
         if (replacement is null || replacement == shown) return EngineResult.PassThrough;
         return new EngineResult
         {
@@ -881,7 +1091,17 @@ public sealed class VietnameseEngine : IEngine
 
     private static readonly HashSet<string> EnglishMarkLookalikes = new(StringComparer.OrdinalIgnoreCase)
     {
-        "diets", "eur", "hues", "liens", "miens", "techs", "tues", "yens",
+        "aac", "add", "api", "apps", "args", "avg", "await", "awk", "aws", "azure",
+        "bat", "bios", "bool", "bug", "chown", "cli", "cmd", "cpu", "css",
+        "del", "dev", "diets", "dll", "dns", "docs", "docker", "docx",
+        "env", "err", "eur", "exe", "fix", "get", "git", "gpu", "gui",
+        "heif", "hues", "ini", "int", "ios", "iso", "jpg", "jsx", "key",
+        "len", "lib", "liens", "log", "macos", "max", "mdx", "miens", "min",
+        "obj", "opus", "os", "out", "pdf", "png", "pop", "powershell", "pptx",
+        "put", "pwsh", "ram", "raw", "redis", "run", "saas", "sdk", "set", "sql",
+        "src", "ssd", "str", "sum", "svg", "sys", "tab", "tag", "techs", "tsx",
+        "tues", "uri", "url", "usb", "ux", "val", "vpn", "wav", "webm", "webp",
+        "wget", "wmv", "xlsx", "xml", "yens", "yml", "zip",
     };
 
     private static readonly HashSet<string> EnglishElongateStems = new(StringComparer.OrdinalIgnoreCase)
@@ -987,16 +1207,26 @@ public sealed class VietnameseEngine : IEngine
 
     /// <summary>
     /// Fixes single adjacent-key transpositions (e.g. "phmis" → "phím") when a unique
-    /// transposition yields a valid Vietnamese dictionary word.
+    private static bool IsUrlOrEmailPrefix(string raw, string breakText)
+    {
+        if (breakText == "@") return raw.Length > 0;
+        if (breakText == "." && raw.Equals("www", StringComparison.OrdinalIgnoreCase)) return true;
+        if (breakText == ":" && raw.ToLowerInvariant() is "http" or "https" or "ftp" or "mailto") return true;
+        return false;
+    }
+
+    /// <summary>
+    /// Attempts to fix a single-key typo via adjacent transposition, falling back to
+    /// unambiguous single-key QWERTY neighbor substitution when transposition yields no match.
     /// </summary>
-    private string? TryTypoCorrection(string raw)
+    private string? TryTypoCorrection(string raw, string? prevWord)
     {
         if (raw.Length < 3 || raw.Length > 10) return null;
         foreach (var ch in raw)
             if (!((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z'))) return null;
 
         var probeSettings = CreateProbeSettings();
-        string? match = null;
+        var candidates = new List<string>();
         var chars = raw.ToCharArray();
         for (var i = 0; i + 1 < chars.Length; i++)
         {
@@ -1006,22 +1236,140 @@ public sealed class VietnameseEngine : IEngine
             (chars[i], chars[i + 1]) = (chars[i + 1], chars[i]);
 
             if (EnglishWords.Contains(swapped)) continue;
-            if (ProbeDictionaryWord(swapped, probeSettings) is not { } candidate) continue;
-            if (match is not null && !string.Equals(match, candidate, StringComparison.OrdinalIgnoreCase))
-                return null; // Ambiguous transposition: leave as typed.
-            match = candidate;
+            if (ProbeDictionaryWord(swapped, probeSettings) is { } candidate
+                && !candidates.Contains(candidate, StringComparer.OrdinalIgnoreCase))
+                candidates.Add(candidate);
         }
-        return match;
+        if (candidates.Count > 0) return DisambiguateCandidates(candidates, prevWord);
+
+        if (raw.Length is < 4 or > 8) return null;
+        for (var i = 0; i < chars.Length; i++)
+        {
+            var orig = chars[i];
+            var lower = char.ToLowerInvariant(orig);
+            if (!QwertyNeighbors.TryGetValue(lower, out var neighbors)) continue;
+            var isUpper = char.IsUpper(orig);
+            foreach (var nb in neighbors)
+            {
+                chars[i] = isUpper ? char.ToUpperInvariant(nb) : nb;
+                var substituted = new string(chars);
+                if (EnglishWords.Contains(substituted)) continue;
+                if (ProbeDictionaryWord(substituted, probeSettings) is { } candidate
+                    && !candidates.Contains(candidate, StringComparer.OrdinalIgnoreCase))
+                    candidates.Add(candidate);
+            }
+            chars[i] = orig;
+        }
+        return DisambiguateCandidates(candidates, prevWord);
     }
+
+    private string? DisambiguateCandidates(List<string> candidates, string? prevWord)
+    {
+        if (candidates.Count == 0) return null;
+        if (candidates.Count == 1) return candidates[0];
+        if (string.IsNullOrEmpty(prevWord)) return null;
+
+        string? bigramMatch = null;
+        foreach (var cand in candidates)
+        {
+            var phrase = $"{prevWord} {cand}";
+            var isKnown = CommonBigrams.Contains(phrase)
+                || (_settings.LearnedBigrams is not null
+                    && _settings.LearnedBigrams.TryGetValue(phrase, out var count)
+                    && count >= 2);
+            if (!isKnown) continue;
+            if (bigramMatch is not null) return null;
+            bigramMatch = cand;
+        }
+        return bigramMatch;
+    }
+
+    private void RecordLearnedBigram(string prevWord, string currWord)
+    {
+        if (prevWord.Length < 2 || currWord.Length < 2) return;
+        if (!VietnameseDict.Contains(prevWord) || !VietnameseDict.Contains(currWord)) return;
+        var phrase = $"{prevWord.ToLowerInvariant()} {currWord.ToLowerInvariant()}";
+        if (CommonBigrams.Contains(phrase)) return;
+
+        var map = _settings.LearnedBigrams ??= new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        if (map.TryGetValue(phrase, out var existing))
+        {
+            if (existing < 1000) map[phrase] = existing + 1;
+            HasDirtyLearnedBigrams = true;
+            return;
+        }
+
+        if (map.Count >= 256)
+        {
+            string? evictKey = null;
+            var minCount = int.MaxValue;
+            foreach (var kv in map)
+            {
+                if (kv.Value < minCount)
+                {
+                    minCount = kv.Value;
+                    evictKey = kv.Key;
+                    if (minCount <= 1) break;
+                }
+            }
+            if (evictKey is not null) map.Remove(evictKey);
+        }
+        map[phrase] = 1;
+        HasDirtyLearnedBigrams = true;
+    }
+
+    private static readonly HashSet<string> CommonBigrams = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "làm việc", "công ty", "công việc", "kết bạn", "bạn bè", "học sinh", "sinh viên",
+        "gia đình", "thời gian", "điện thoại", "máy tính", "phần mềm", "báo cáo", "kế hoạch",
+        "phát triển", "người dùng", "tiếng việt", "bàn phím", "cài đặt", "tài liệu", "chương trình",
+        "dữ liệu", "hệ thống", "quản lý", "kiểm tra", "xử lý", "cập nhật", "thông tin",
+        "liên hệ", "hỗ trợ", "vấn đề", "giải pháp", "kết quả", "mục tiêu", "nội dung",
+        "trạng thái", "tính năng", "ứng dụng", "giao diện", "ngôn ngữ", "từ điển", "chính tả",
+        "bài viết", "nhân viên", "khách hàng", "đối tác", "sản phẩm", "dịch vụ", "thị trường",
+        "tài chính", "kinh doanh", "hợp đồng", "dự án", "cuộc họp", "tin nhắn", "thư viện",
+        "trình duyệt", "tìm kiếm", "chia sẻ", "lưu trữ", "bảo mật", "đăng nhập", "đăng ký",
+        "tài khoản", "mật khẩu", "xác nhận", "hoàn thành", "bắt đầu", "kết thúc", "tiếp tục",
+        "thay đổi", "chỉnh sửa", "xóa bỏ", "khôi phục", "tạo mới", "mở rộng", "thu gọn",
+        "cấu hình", "thiết lập", "tối ưu", "nâng cao", "cơ bản", "chi tiết", "tổng quan",
+        "hướng dẫn", "ví dụ", "lưu ý", "quan trọng", "cần thiết", "phù hợp", "chính xác",
+        "nhanh chóng", "dễ dàng", "ổn định", "hiệu quả", "an toàn", "tự động", "thủ công",
+        "mặc định", "tùy chỉnh", "hôm nay", "ngày mai", "hôm qua", "tuần này", "tháng này",
+        "năm nay", "buổi sáng", "buổi chiều", "buổi tối", "cảm ơn", "xin lỗi", "tạm biệt",
+        "chào bạn", "vui lòng", "trân trọng", "đồng ý", "từ chối", "tham gia", "sử dụng",
+    };
+
+    private static readonly Dictionary<char, string> QwertyNeighbors = new()
+    {
+        ['q'] = "wa", ['w'] = "qase", ['e'] = "wsdr", ['r'] = "edft", ['t'] = "rfgy",
+        ['y'] = "tghu", ['u'] = "yhji", ['i'] = "ujko", ['o'] = "iklp", ['p'] = "ol",
+        ['a'] = "qwsz", ['s'] = "aqwedxz", ['d'] = "swerfcx", ['f'] = "drtgvc", ['g'] = "ftyhbv",
+        ['h'] = "gyujnb", ['j'] = "huikmn", ['k'] = "jiolm", ['l'] = "iopk",
+        ['z'] = "asx", ['x'] = "zsdc", ['c'] = "xdfv", ['v'] = "cfgb", ['b'] = "vghn",
+        ['n'] = "bhjm", ['m'] = "njk",
+    };
 
     private (int BackspaceCount, string Replacement, string NewCurrRaw, string NewCurrShown)? TrySpaceSlipCorrection(
         string prevRaw, string prevShown, string currRaw, string currShown)
     {
-        if (prevRaw.Length < 2 || currRaw.Length < 2) return null;
+        if (prevRaw.Length < 2 || currRaw.Length < 1) return null;
         if (EnglishWords.Contains(prevRaw) || EnglishWords.Contains(currRaw)) return null;
         if (VietnameseDict.Contains(currShown)) return null;
 
         var probeSettings = CreateProbeSettings();
+        // Case 0: Space typed right before a trailing tone key (e.g. "muoon s" -> "muốn").
+        if (currRaw.Length == 1 && "sfrxj".Contains(char.ToLowerInvariant(currRaw[0])))
+        {
+            var candPrevRaw = prevRaw + currRaw[0];
+            if (!EnglishWords.Contains(candPrevRaw)
+                && ProbeDictionaryWord(candPrevRaw, probeSettings) is { } fixedPrev)
+            {
+                var bs = Encode(prevShown).Length + 1 + Encode(currShown).Length;
+                return (bs, Encode(fixedPrev), "", "");
+            }
+            return null;
+        }
+        if (currRaw.Length < 2) return null;
         // Case 1: Space typed 1 key early (e.g. "truowc sddi" -> "trước đi").
         if (!VietnameseDict.Contains(prevShown) || "sfrxjwcmnpt".Contains(char.ToLowerInvariant(currRaw[0])))
         {

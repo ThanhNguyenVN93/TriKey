@@ -56,6 +56,8 @@ public sealed class ViSettings
     public bool VimMode { get; set; }
     public bool PhraseCorrection { get; set; } = true;
     public bool AutoCharsetByFont { get; set; } = true;
+    public List<string> SuppressedWords { get; set; } = [];
+    public Dictionary<string, int> LearnedBigrams { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public Dictionary<string, string> CustomKeymap { get; set; } = DefaultCustomKeymap();
 
     public static Dictionary<string, string> DefaultCustomKeymap() => new(StringComparer.OrdinalIgnoreCase)
